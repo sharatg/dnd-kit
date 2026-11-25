@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="needs-token" content="{{ needs_token }}"><meta name="dnd-token" content="">
+<title>Console PIN</title>
+{% include "table_common.html" %}
+<style>
+  form { max-width: 340px; margin: 16vh auto 0; padding: 0 16px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+  h1 { font: 600 26px var(--display); color: var(--gold); margin: 0; }
+  input { height: 64px; border-radius: 12px; border: 1px solid var(--line2); background: var(--panel); color: var(--ink); font: 700 32px var(--sans); text-align: center; letter-spacing: .25em; }
+  button { height: 52px; border: 0; border-radius: 12px; background: var(--gold); color: var(--bg); font: 700 17px var(--sans); cursor: pointer; }
+  p { min-height: 22px; margin: 0; color: var(--red); }
+</style></head><body>
+<form id="f"><h1>Console PIN</h1>
+<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" aria-label="Console PIN" autofocus>
+<button>Open console</button><p id="e" role="alert"></p></form>
+<script>
+document.getElementById('f').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const j = await T.post('/console/login', { pin: document.getElementById('pin').value });
+  if (j.ok) location.reload(); else { document.getElementById('e').textContent = j.error || 'Could not reach the table.'; document.getElementById('pin').select(); }
+};
+</script></body></html>

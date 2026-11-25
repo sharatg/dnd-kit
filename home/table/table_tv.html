@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="needs-token" content="{{ needs_token }}">
+<meta name="narrator-voice" content="{{ narrator_voice }}">
+<meta name="tts-available" content="{{ '1' if tts_available else '0' }}">
+<meta name="tts-voices" content="{{ tts_voices }}">
+<title>Table · TV</title>
+{% include "table_common.html" %}
+<style>
+  html, body { overflow: hidden; }
+  body { font-size: calc(16px * var(--scale)); }
+  #app { position: fixed; inset: 0; display: grid; gap: 14px; padding: 14px;
+    grid-template-columns: minmax(260px, 19vw) minmax(0, 1fr) minmax(380px, 31vw);
+    grid-template-rows: 72px minmax(0, 1fr) 56px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  header { grid-column: 1 / 4; display: flex; align-items: center; gap: 12px; padding: 0 16px; min-width: 0; }
+  #title { font-family: var(--display); font-size: 22px; font-weight: 700; color: var(--gold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 26vw; }
+  #round { font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); white-space: nowrap; }
+  #order { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex: 1; }
+  .chip { display: inline-flex; align-items: center; height: 42px; padding: 0 14px; border-radius: 10px; background: var(--panel2);
+    border: 1px solid var(--line); font-size: 16px; color: var(--mute); white-space: nowrap; }
+  .chip.now { background: var(--greenbg); border: 2px solid var(--greenline); color: var(--ink); font-weight: 700; }
+  .chip.foe { background: var(--redbg); border-color: var(--redline); }
+  .sep { color: var(--faint); }
+  .hbtn { height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line2); background: transparent;
+    color: var(--gold); font: 600 15px var(--sans); cursor: pointer; white-space: nowrap; }
+  .hbtn.warn { background: var(--gold); color: #1A130C; border-color: var(--gold); }
+  /* party */
+  #party { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: hidden; }
+  .pc { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .pc.turn { border: 2px solid var(--greenline); }
+  .pc.down { border-color: var(--redline); }
+  .pc .n { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.2em; }
+  .pc .n .av { width: 52px; height: 52px; border-radius: 26px; background: #1E3340; color: var(--blue); display: inline-flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
+  .pc .n .star { color: var(--gold); font-size: .9em; }
+  .pc .c { font-size: .85em; color: var(--mute); }
+  .pc .t { font-size: 1em; }
+  .pc .x { font-size: .85em; color: var(--ink2); line-height: 1.4; }
+  .pc .seat { font-size: .75em; color: var(--faint); }
+  .pc .cond { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pc .cond span { font-size: .75em; padding: 2px 8px; border-radius: 6px; background: var(--redbg); color: var(--ink2); }
+  #goal { margin-top: auto; padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+  #goal .k { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+  #goal .v { font-size: 1em; line-height: 1.4; }
+  /* center */
+  #stage { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  #map { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); border: 0; border-radius: 10px; background: #000; }
+  #showcase { position: absolute; inset: 8px; margin: 0; z-index: 3; background: #000; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+  #showcase img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+  #showcase figcaption { padding: 12px 18px; font-family: var(--display); font-size: 1.5em; color: var(--gold2); background: var(--panel); text-align: center; }
+  #scene { display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; padding: 30px; }
+  #scene img { max-width: 70%; max-height: 52vh; border-radius: 16px; border: 1px solid var(--line2); }
+  #scene .where { font-family: var(--display); font-size: 2.2em; color: var(--gold2); }
+  #scene .when { font-size: 1.1em; color: var(--mute); }
+  #scene .npcname { font-family: var(--display); font-size: 1.4em; color: var(--gold); }
+  /* story */
+  #storybox { padding: 22px 24px; overflow-y: auto; scrollbar-width: thin; min-height: 0; }
+  #story { font-size: calc(1.35em); }
+  #listening { position: sticky; bottom: -22px; margin: 0 -24px -22px; padding: 10px 24px; background: var(--panel);
+    border-top: 1px solid var(--line); font-size: 15px; color: var(--mute); display: flex; gap: 10px; align-items: center; }
+  #listening i { width: 10px; height: 10px; border-radius: 5px; background: var(--green); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  /* footer */
+  footer { grid-column: 1 / 4; display: flex; align-items: center; gap: 18px; padding: 0 18px; font-size: 15px; color: var(--ink2); min-width: 0; }
+  footer .k { font-weight: 700; color: var(--gold2); white-space: nowrap; }
+  #rolls { display: flex; gap: 18px; min-width: 0; overflow: hidden; white-space: nowrap; flex: 1; }
+  #rolls span { overflow: hidden; text-overflow: ellipsis; }
+  #rollwait { color: var(--gold2); font-weight: 600; white-space: nowrap; display: flex; gap: 10px; align-items: center; }
+  #rollwait button { height: 36px; border-radius: 8px; border: 0; background: var(--gold); color: #1A130C; font: 700 14px var(--sans); padding: 0 12px; cursor: pointer; }
+  #joininfo { white-space: nowrap; color: var(--mute); }
+  #joininfo b { color: var(--gold2); font-size: 18px; }
+  /* overlays */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.72); display: flex; align-items: center; justify-content: center; z-index: 10; }
+  #codebig .card { background: var(--panel); border: 2px solid var(--gold); border-radius: 28px; padding: 50px 70px; text-align: center; }
+  #codebig .card .k { font-size: 22px; color: var(--mute); }
+  #codebig .card .addr { font-size: 30px; margin: 10px 0 24px; }
+  #codebig .card .code { font: 800 150px var(--sans); letter-spacing: .12em; color: var(--gold2); line-height: 1; }
+  dialog { border: 1px solid var(--line2); border-radius: 20px; background: var(--panel); color: var(--ink); padding: 28px; width: min(560px, 90vw); }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  dialog h2 { margin: 0 0 18px; font-family: var(--display); color: var(--gold); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 17px; }
+  .row select, .row button.opt { height: 44px; border-radius: 10px; border: 1px solid var(--line2); background: var(--panel2); color: var(--ink); font: 600 15px var(--sans); padding: 0 12px; }
+  .seg { display: flex; gap: 6px; } .seg button { min-width: 54px; }
+  .seg button[aria-pressed="true"], button.opt[aria-pressed="true"] { background: var(--gold); color: #1A130C; border-color: var(--gold); }
+  .dlgfoot { display: flex; justify-content: space-between; margin-top: 20px; gap: 12px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="box">
+    <span id="title">Game night</span>
+    <span id="round" hidden></span>
+    <div id="order" aria-label="Turn order"></div>
+    <button class="hbtn warn" id="soundbtn" type="button" hidden>Turn on sound</button>
+    <button class="hbtn" id="setbtn" type="button">Settings</button>
+  </header>
+
+  <aside id="party" aria-label="Party">
+    <div id="pcs" style="display:flex;flex-direction:column;gap:12px"></div>
+    <div id="goal" class="box" hidden><span class="k">Goal</span><span class="v" id="goaltext"></span></div>
+  </aside>
+
+  <section id="stage" class="box" aria-label="Map and scene">
+    <iframe id="map" title="Battle map" hidden></iframe>
+    <figure id="showcase" hidden><img id="showimg" alt=""><figcaption id="showcap"></figcaption></figure>
+    <div id="scene">
+      <img id="portrait" alt="" hidden>
+      <span class="npcname" id="npcname" hidden></span>
+      <span class="where" id="where"></span>
+      <span class="when" id="when"></span>
+    </div>
+  </section>
+
+  <section id="storybox" class="box" aria-label="Story" aria-live="polite">
+    <div id="story" class="story"></div>
+    <div id="listening" hidden><i></i><span id="listentext"></span></div>
+  </section>
+
+  <footer class="box">
+    <span class="k">Last rolls</span>
+    <div id="rolls"><span style="color:var(--faint)">No rolls yet</span></div>
+    <span id="rollwait" hidden></span>
+    <span id="joininfo"></span>
+  </footer>
+</div>
+
+<div id="codebig" class="scrim" hidden>
+  <div class="card"><div class="k">Join on your iPad</div><div class="addr" id="bigaddr"></div><div class="code" id="bigcode"></div></div>
+</div>
+
+<dialog id="settings" aria-labelledby="sethead">
+  <h2 id="sethead">TV settings</h2>
+  <div class="row"><span>Read the story aloud</span><button class="opt" id="s-narr" type="button" aria-pressed="true">On</button></div>
+  <div class="row"><span>Narrator voice</span><select id="s-voice" aria-label="Narrator voice"></select></div>
+  <div class="row"><span>Sound effects</span><button class="opt" id="s-sfx" type="button" aria-pressed="true">On</button></div>
+  <div class="row"><span>Text size</span><div class="seg" id="s-size"><button class="opt" type="button" data-v="0.9">S</button><button class="opt" type="button" data-v="1">M</button><button class="opt" type="button" data-v="1.15">L</button><button class="opt" type="button" data-v="1.3">XL</button></div></div>
+  <div class="row"><span>Colors</span><div class="seg" id="s-theme"><button class="opt" type="button" data-v="dark">Dark</button><button class="opt" type="button" data-v="light">Light</button></div></div>
+  <div class="dlgfoot"><button class="hbtn" id="s-leave" type="button">This isn't the TV</button><button class="hbtn warn" id="s-close" type="button">Done</button></div>
+</dialog>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  if (T.needsToken && !T.token) { location.href = '/?pick=1'; return; }
+  { const prev = T.seat() || {}; localStorage.setItem('dnd_table_seat', JSON.stringify({ seat: 'tv', gen: prev.gen || 0 })); }
+
+  let game = {}, stats = {}, mapActive = false, lastNpc = '';
+  const local = {
+    narrate: localStorage.getItem('dnd_tv_narrate'),            // null = follow the game setting
+    sfx: localStorage.getItem('dnd_tv_sfx'),
+    scale: +(localStorage.getItem('dnd_tv_scale') || 1),
+  };
+  document.documentElement.style.setProperty('--scale', local.scale);
+  const narrateOn = () => local.narrate !== null ? local.narrate === '1' : game.narrate_tv !== false;
+  const sfxOn = () => local.sfx !== null ? local.sfx === '1' : game.sfx !== false;
+
+  // ── sound ───────────────────────────────────────────────────────────
+  const TTS_OK = (document.querySelector('meta[name="tts-available"]') || {}).content === '1';
+  let VOICES = ((document.querySelector('meta[name="tts-voices"]') || {}).content || '').split(',').filter(Boolean);
+  let voice = (document.querySelector('meta[name="narrator-voice"]') || {}).content || VOICES[0] || '';
+  let serverTts = TTS_OK;
+  let ctx = null;
+  function audio() { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); return ctx; }
+  const unlocked = () => ctx && ctx.state === 'running';
+  function refreshSoundBtn() { $('soundbtn').hidden = unlocked() || !(narrateOn() || sfxOn()); }
+  async function unlock() {
+    if (altSound()) playAlt(new ArrayBuffer(4800));
+    try { await audio().resume(); } catch (_) {}
+    if ('speechSynthesis' in window) { try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (_) {} }
+    refreshSoundBtn(); hello();
+  }
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (!unlocked()) unlock(); }, { passive: true }));
+  $('soundbtn').onclick = unlock;
+  // The voice can only lead the text when sound actually plays here.
+  const voiceReady = () => narrateOn() && unlocked() && (serverTts || 'speechSynthesis' in window);
+
+  // Serial fetch chain: the server makes one clip at a time, so ask in order and
+  // keep it busy — the next block's first sentence is fetched while this one plays.
+  let chain = Promise.resolve();
+  function fetchPcm(text) {
+    const p = chain.then(async () => {
+      if (!serverTts) throw new Error('no server tts');
+      // Retry through short outages (display restart, Wi-Fi blip) instead of skipping the line.
+      for (let a = 0; a < 10; a++) {
+        let r;
+        try { r = await fetch('/tts', { method: 'POST', headers: T.headers(), body: JSON.stringify({ text, voice }) }); }
+        catch (_) { await new Promise(res => setTimeout(res, 2000)); continue; }
+        if (r.status === 429 || r.status === 502 || r.status === 504) { await new Promise(res => setTimeout(res, 2500)); continue; }
+        if (r.status === 503) serverTts = false;
+        if (!r.ok) throw new Error('TTS ' + r.status);
+        const buf = await r.arrayBuffer();
+        if (!buf.byteLength) { await new Promise(res => setTimeout(res, 1500)); continue; }
+        return buf;
+      }
+      throw new Error('busy');
+    });
+    chain = p.catch(() => {});
+    return p;
+  }
+  // Second way to play sound, for TVs whose browser goes quiet: /tv?sound=alt (back: ?sound=normal).
+  try { const w = new URLSearchParams(location.search).get('sound'); if (w) localStorage.setItem('dnd_tv_sound', w); } catch (_) {}
+  const altSound = () => { try { return localStorage.getItem('dnd_tv_sound') === 'alt'; } catch (_) { return false; } };
+  const player = new Audio();
+  function wav(buf) {
+    const h = new DataView(new ArrayBuffer(44)), s = (o, t) => { for (let i = 0; i < t.length; i++) h.setUint8(o + i, t.charCodeAt(i)); };
+    s(0, 'RIFF'); h.setUint32(4, 36 + buf.byteLength, true); s(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+    h.setUint32(24, 24000, true); h.setUint32(28, 48000, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); s(36, 'data'); h.setUint32(40, buf.byteLength, true);
+    return URL.createObjectURL(new Blob([h, buf], { type: 'audio/wav' }));
+  }
+  async function playAlt(buf) {
+    const url = wav(buf);
+    try {
+      player.src = url; player.volume = 1;
+      await player.play();
+      await new Promise(res => { player.onended = player.onerror = res; setTimeout(res, buf.byteLength / 48 + 1500); });
+      return true;
+    } catch (_) { return false; } finally { URL.revokeObjectURL(url); }
+  }
+  async function playPcm(buf) { if (altSound() && await playAlt(buf)) return; await playWeb(buf); }
+  function playWeb(buf) {
+    return new Promise(res => {
+      const c = audio(); const i16 = new Int16Array(buf);
+      const ab = c.createBuffer(1, i16.length, 24000); const ch = ab.getChannelData(0);
+      for (let j = 0; j < i16.length; j++) ch[j] = i16[j] / 32768;
+      const s = c.createBufferSource(); s.buffer = ab; s.connect(c.destination); s.onended = res; s.start();
+      setTimeout(res, ab.duration * 1000 + 1500);       // never hang the queue
+    });
+  }
+  function browserSay(text, onstart) {
+    return new Promise(res => {
+      if (!('speechSynthesis' in window)) { onstart(); return res(); }
+      const u = new SpeechSynthesisUtterance(text); u.rate = 0.98;
+      u.onstart = onstart; u.onend = res; u.onerror = () => { onstart(); res(); };
+      speechSynthesis.speak(u);
+      setTimeout(() => { onstart(); res(); }, 30000 + text.length * 80);
+    });
+  }
+  const spoken = (id, part, extra) => T.post('/game/spoken', Object.assign({ id, part }, extra || {}));
+
+  const PARA_PAUSE = 1300;                           // ms of quiet after each paragraph
+  const sayQueue = []; let saying = false;
+  function enqueueSay(b) {
+    b.clips = b.parts.map(t => fetchPcm(t));           // start making the audio right away
+    b.clips.forEach(p => p.catch(() => {}));
+    sayQueue.push(b); pump();
+  }
+  async function pump() {
+    if (saying) return; saying = true;
+    try {
+      while (sayQueue.length) {
+        const b = sayQueue.shift();
+        for (let i = 0; i < b.parts.length; i++) {
+          if (!narrateOn()) { story.reveal(b.id, Infinity); spoken(b.id, -1, { failed: true }); break; }
+          let pcm = null;
+          try { pcm = await b.clips[i]; } catch (_) { pcm = null; }
+          const show = () => { story.reveal(b.id, i); spoken(b.id, i); };
+          if (pcm) { show(); await playPcm(pcm); }
+          else { await browserSay(b.parts[i], show); }
+          if (i < b.parts.length - 1 && (b.paras || []).some(pp => pp[pp.length - 1] === i)) await new Promise(r => setTimeout(r, PARA_PAUSE));
+        }
+        spoken(b.id, b.parts.length - 1, { done: true });
+        await new Promise(r => setTimeout(r, PARA_PAUSE));
+      }
+    } finally { saying = false; }
+  }
+
+  const sfxCache = {};
+  async function playSfx(name) {
+    if (!sfxOn() || !unlocked()) return;
+    try {
+      if (!sfxCache[name]) { const r = await fetch('/audio/sfx/' + name); if (!r.ok) return; sfxCache[name] = await audio().decodeAudioData(await r.arrayBuffer()); }
+      const s = audio().createBufferSource(); s.buffer = sfxCache[name]; s.connect(audio().destination); s.start();
+    } catch (_) {}
+  }
+  function chime() {
+    if (altSound()) {
+      const pcm = new Int16Array(24000 * 0.9);
+      [523, 659, 784].forEach((f, k) => { for (let i = 0; i < 8000; i++) { const j = k * 4300 + i; if (j < pcm.length) pcm[j] += Math.sin(i * f * 2 * Math.PI / 24000) * 7000 * (1 - i / 8000); } });
+      playPcm(pcm.buffer); return;
+    }
+    try { const c = audio(); [523, 659, 784].forEach((f, k) => { const o = c.createOscillator(), g = c.createGain();
+      o.frequency.value = f; g.gain.setValueAtTime(.0001, c.currentTime + k * .18); g.gain.exponentialRampToValueAtTime(.25, c.currentTime + k * .18 + .02);
+      g.gain.exponentialRampToValueAtTime(.0001, c.currentTime + k * .18 + .5); o.connect(g); g.connect(c.destination); o.start(c.currentTime + k * .18); o.stop(c.currentTime + k * .18 + .6); }); } catch (_) {}
+  }
+
+  // ── story ───────────────────────────────────────────────────────────
+  const story = T.Story($('story'), {
+    scroller: $('storybox'), keep: 40,
+    hold: () => voiceReady(),
+    onAdd: (b, replay) => {
+      if (b.kind === 'npc') { lastNpc = b.who; showPortrait(b.who); }
+      else if (b.kind === 'dm' && !replay) spotlight(b.text);
+      if (b.kind === 'dice') addRoll(b.text);
+      if (!replay && b.parts && b.shown === 0) enqueueSay(b);
+    },
+  });
+  setInterval(() => story.releaseStale(25000), 3000);     // voice stuck: never hide the story for long
+
+  // ── party, turn order, scene ────────────────────────────────────────
+  function heroNames() { return (stats.players || []).map(p => p.name); }
+  function renderParty() {
+    const to = stats.turn_order || {};
+    const seated = (game.seated || []).map(s => s.toLowerCase());
+    $('pcs').innerHTML = (stats.players || []).map(p => {
+      if (p.pending) return '<div class="box pc"><span class="n"><span class="av">' + T.esc(T.initials(p.name)) + T.pic(p.name) + '</span>' + T.esc(p.name) + '</span>' +
+        '<span class="x">Stats load when the story begins</span><span class="seat">' + ((game.seated || []).some(s => T.same(s, p.name)) ? 'On an iPad' : 'No iPad yet') + '</span></div>';
+      const h = T.hp(p);
+      const slots = Object.values(p.spell_slots || {}).reduce((a, s) => a + Math.max(0, (s.max || 0) - (s.used || 0)), 0);
+      const hasSlots = Object.keys(p.spell_slots || {}).length > 0;
+      const extra = [];
+      if (hasSlots) extra.push('Spells left: ' + slots);
+      if (p.second_wind !== undefined) extra.push('Second Wind ' + (p.second_wind ? 'ready' : 'used'));
+      if (p.concentration) extra.push('Concentrating: ' + p.concentration);
+      const conds = (p.conditions || []).map(c => '<span>' + T.esc(typeof c === 'string' ? c : c.name) + '</span>').join('');
+      const turn = to.current && T.same(to.current, p.name);
+      const onPad = seated.includes(String(p.name).toLowerCase());
+      return '<div class="box pc' + (turn ? ' turn' : '') + (h.cur <= 0 ? ' down' : '') + '">' +
+        '<span class="n"><span class="av">' + T.esc(T.initials(p.name)) + T.pic(p.name) + '</span>' + T.esc(p.name) + (p.inspiration ? ' <span class="star" title="Gold star">★</span>' : '') + '</span>' +
+        '<span class="c">' + T.esc((p.class || '').replace(/\s*\(.*\)$/, '')) + (p.level ? ' · level ' + p.level : '') + '</span>' +
+        '<div class="hp ' + h.cls + '"><i style="width:' + h.pct + '%"></i></div>' +
+        '<span class="t">' + h.cur + ' / ' + h.max + ' HP' + (h.temp ? ' (+' + h.temp + ')' : '') + ' · Armor ' + T.esc(p.ac) + '</span>' +
+        (extra.length ? '<span class="x">' + T.esc(extra.join(' · ')) + '</span>' : '') +
+        (conds ? '<div class="cond">' + conds + '</div>' : '') +
+        '<span class="seat">' + (onPad ? 'On an iPad' : 'No iPad yet') + '</span></div>';
+    }).join('');
+    const q = (stats.quests || []).find(x => x.status === 'active');
+    $('goal').hidden = !q; if (q) $('goaltext').textContent = q.name;
+  }
+  function renderOrder() {
+    const to = stats.turn_order;
+    const box = $('order');
+    if (!to || !(to.order || []).length) {
+      $('round').hidden = true;
+      box.innerHTML = to && to.current ? '<span class="chip now">' + T.esc(to.current) + "'s turn</span>" : '';
+      return;
+    }
+    $('round').hidden = !to.round; $('round').textContent = 'Round ' + (to.round || '');
+    const heroes = heroNames().map(n => n.toLowerCase());
+    box.innerHTML = to.order.map(n => {
+      const now = T.same(n, to.current);
+      const foe = !heroes.includes(String(n).toLowerCase());
+      return '<span class="chip' + (now ? ' now' : '') + (foe && !now ? ' foe' : '') + '">' + T.esc(n) + (now ? ' · now' : '') + '</span>';
+    }).join('<span class="sep" aria-hidden="true">›</span>');
+  }
+  function renderScene() {
+    const w = stats.world_time || {};
+    $('when').textContent = [w.time, w.weather, w.date].filter(Boolean).join(' · ');
+  }
+  function showPortrait(name) {
+    const img = $('portrait');
+    img.onload = () => { img.hidden = false; $('npcname').hidden = false; $('npcname').textContent = name; };
+    img.onerror = () => { img.hidden = true; $('npcname').hidden = true; };
+    img.alt = name; img.src = '/portrait/' + encodeURIComponent(name);
+  }
+  // Show whoever the narration is about: the NPC with a picture mentioned last in the newest passage.
+  let drawn = [];
+  function loadDrawn() { fetch('/portraits').then(r => r.json()).then(l => { drawn = l || []; }).catch(() => {}); }
+  loadDrawn(); setInterval(loadDrawn, 30000);
+  function spotlight(text) {
+    const heroes = heroNames().map(n => n.toLowerCase());
+    let best = null, at = -1;
+    for (const n of drawn) {
+      if (heroes.includes(n.toLowerCase())) continue;
+      const first = n.split(/\s+/).filter(w => !/^(lord|lady|madame|mum|mr|mrs|sir)$/i.test(w))[0] || n;
+      const i = Math.max(text.lastIndexOf(n), first.length > 2 ? text.lastIndexOf(first) : -1);
+      if (i > at) { at = i; best = n; }
+    }
+    if (best && best !== lastNpc) { lastNpc = best; showPortrait(best); }
+  }
+  function setScene(sc) { if (sc && sc.label) $('where').textContent = sc.label; else if (sc && sc.name) $('where').textContent = sc.name.replace(/_/g, ' '); }
+
+  // ── rolls ───────────────────────────────────────────────────────────
+  const rolls = [];
+  function addRoll(text) {
+    const m = text.match(/^(.+?) rolls .*?= (-?\d+)(?: — (.+))?$/);
+    rolls.unshift(m ? m[1] + (m[3] ? ' · ' + m[3] : '') + ' · ' + m[2] : text);
+    rolls.length = Math.min(rolls.length, 4);
+    $('rolls').innerHTML = rolls.map(r => '<span>' + T.esc(r) + '</span>').join('');
+  }
+  const pendingRolls = {};          // request_id -> request
+  function renderRollWait() {
+    const reqs = Object.values(pendingRolls);
+    const el = $('rollwait');
+    if (!reqs.length) { el.hidden = true; return; }
+    const r = reqs[0];
+    const who = (r.waiting || r.characters || []).filter(c => c.toLowerCase() !== 'any');
+    const seated = (game.seated || []).map(s => s.toLowerCase());
+    const orphan = who.find(c => !seated.includes(c.toLowerCase()));
+    el.hidden = false;
+    el.innerHTML = 'Waiting for ' + T.esc(who.join(' and ') || 'a roll') + (r.label ? ': ' + T.esc(r.label) : '') +
+      (orphan ? ' <button type="button" id="tvroll">Roll for ' + T.esc(orphan) + '</button>' : '');
+    if (orphan) $('tvroll').onclick = () => T.post('/player-input/dice', { character: orphan, spec: r.spec || '1d20',
+      modifier: r.modifier || 0, advantage: r.advantage || 'normal', label: r.label || '', request_id: r.request_id });
+  }
+
+  // ── map ─────────────────────────────────────────────────────────────
+  T.mapStream(snap => {
+    const on = !!snap.active;
+    if (on !== mapActive) {
+      mapActive = on;
+      if (on && !$('map').src) $('map').src = '/map?embed=tv';
+      $('map').hidden = !on; $('scene').hidden = on;
+    }
+  });
+
+  // ── game settings + join info ───────────────────────────────────────
+  let lastEngine = '';
+  function applyGame(g) {
+    game = Object.assign(game, g);
+    $('title').textContent = game.name || 'Game night';
+    document.title = (game.name || 'Game') + ' · TV';
+    if (game.voice_engine && game.voice_engine !== lastEngine) { if (lastEngine) serverTts = TTS_OK; lastEngine = game.voice_engine; }
+    if (game.voice) voice = game.voice;      // the server falls back to a voice it has
+    refreshSoundBtn(); renderParty(); renderRollWait();
+  }
+  function refreshAdmin() {
+    T.get('/game?admin=1').then(g => {
+      applyGame(g);
+      $('joininfo').innerHTML = game.status === 'live' && g.code ? 'Join at <b>' + T.esc(g.join_host || location.host) + '</b> · code <b>' + T.esc(g.code) + '</b>' : (game.status === 'live' ? '' : 'No game running');
+      $('bigaddr').textContent = g.join_host || location.host; $('bigcode').textContent = g.code || '';
+    }).catch(() => {});
+  }
+  refreshAdmin();
+
+  function hello() {
+    return T.post('/game/hello', { device: T.device, seat: 'tv', voice: voiceReady(), label: 'TV', gen: T.gen() }).then(j => {
+      if (j && (j.kicked || j.rejoin || j._status === 403)) { T.leave(); return false; }
+      return !!(j && j.ok);
+    });
+  }
+  setInterval(hello, 15000);
+
+  // ── stream ──────────────────────────────────────────────────────────
+  // Only load the story once the server confirms this screen belongs to the current game.
+  const startStream = () => T.stream('', p => {
+    if (p.replay_batch) { story.clear(); p.replay_batch.forEach(e => story.add(e, true)); }
+    if (p.clear) story.clear();
+    if (p.scene) setScene(p.scene);
+    if (p.stats) { stats = Object.assign(stats, p.stats); renderParty(); renderOrder(); renderScene(); }
+    if (p.sfx) playSfx(p.sfx);
+    if (p.table) { applyGame(p.table); refreshAdmin(); }
+    if (p.dice_request) { const r = p.dice_request; pendingRolls[r.request_id] = Object.assign(r, { waiting: r.characters }); renderRollWait(); }
+    if (p.dice_request_cancelled) { delete pendingRolls[p.dice_request_cancelled]; renderRollWait(); }
+    if (p.dice_pending !== undefined) {
+      const live = {}; (p.dice_pending || []).forEach(x => live[x.request_id] = x);
+      Object.keys(pendingRolls).forEach(id => { if (!live[id]) delete pendingRolls[id]; else pendingRolls[id].waiting = live[id].pending; });
+      (p.dice_pending || []).forEach(x => { if (!pendingRolls[x.request_id]) pendingRolls[x.request_id] = { request_id: x.request_id, label: x.label, characters: x.pending, waiting: x.pending }; });
+      renderRollWait();
+    }
+    if (p.dm_processing) { $('listening').hidden = false; $('listentext').textContent = 'The DM is thinking…'; clearTimeout(window._lt); window._lt = setTimeout(() => $('listening').hidden = true, 20000); }
+    if (p.text && !p.dice && !p.player && !p.action) $('listening').hidden = true;
+    if (p.staged_inputs) story.staged(p.staged_inputs);
+    if (p.text || p.inspiration_award || p.xp_award || p.milestone_award) story.add(p, false);
+    if (p.table_host) {
+      const h = p.table_host;
+      if (h.state === 'thinking') { $('listening').hidden = false; $('listentext').textContent = 'The DM: ' + (h.detail || 'thinking…'); clearTimeout(window._lt); }
+      else if (h.state === 'error') { $('listening').hidden = false; $('listentext').textContent = 'The DM is stuck. The grown-up can check the console.'; }
+      else $('listening').hidden = true;
+    }
+    if (p.table_show) {
+      const sh = p.table_show, img = $('showimg');
+      img.onload = () => { $('showcase').hidden = false; $('showcap').textContent = sh.caption || ''; img.alt = sh.caption || 'Scene'; };
+      img.src = sh.url;
+      clearTimeout(window._showT);
+      window._showT = setTimeout(() => { $('showcase').hidden = true; }, 90000);   // then back to the map or scene
+    }
+    if (p.table_cmd) {
+      const c = p.table_cmd;
+      if (c.cmd === 'test_sound') { unlock().then(() => { chime(); setTimeout(() => browserOrServerSay('The TV is ready for adventure.'), altSound() ? 1500 : 700); }); }
+      if (c.cmd === 'show_code') { $('bigcode').textContent = c.code || ''; $('codebig').hidden = false; clearTimeout(window._ct); window._ct = setTimeout(() => $('codebig').hidden = true, 60000); }
+      if (c.cmd === 'hide_code') $('codebig').hidden = true;
+      if (c.cmd === 'reload') location.reload();
+      if (c.cmd === 'kick' && c.device === T.device) T.leave();
+      if (c.cmd === 'rejoin' && c.gen !== T.gen()) T.leave();
+    }
+  });
+  hello().then(ok => { if (ok) startStream(); else setTimeout(() => location.reload(), 4000); });
+  $('codebig').onclick = () => $('codebig').hidden = true;
+  $('showcase').onclick = () => { $('showcase').hidden = true; };
+  async function browserOrServerSay(text) {
+    try { const pcm = await fetchPcm(text); await playPcm(pcm); } catch (_) { await browserSay(text, () => {}); }
+  }
+
+  // ── settings ────────────────────────────────────────────────────────
+  const dlg = $('settings');
+  function syncSettings() {
+    $('s-narr').setAttribute('aria-pressed', narrateOn()); $('s-narr').textContent = narrateOn() ? 'On' : 'Off';
+    $('s-sfx').setAttribute('aria-pressed', sfxOn()); $('s-sfx').textContent = sfxOn() ? 'On' : 'Off';
+    $('s-size').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === local.scale));
+    const th = document.documentElement.dataset.theme;
+    $('s-theme').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === th));
+    const sel = $('s-voice');
+    if (!sel.options.length) VOICES.forEach(v => sel.add(new Option(v, v)));
+    sel.value = voice; sel.disabled = !VOICES.length;
+  }
+  $('setbtn').onclick = () => { syncSettings(); dlg.showModal(); };
+  $('s-close').onclick = () => dlg.close();
+  $('s-leave').onclick = () => T.leave();
+  $('s-narr').onclick = () => { local.narrate = narrateOn() ? '0' : '1'; localStorage.setItem('dnd_tv_narrate', local.narrate); syncSettings(); refreshSoundBtn(); hello(); };
+  $('s-sfx').onclick = () => { local.sfx = sfxOn() ? '0' : '1'; localStorage.setItem('dnd_tv_sfx', local.sfx); syncSettings(); refreshSoundBtn(); };
+  $('s-size').onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (!v) return; local.scale = +v; localStorage.setItem('dnd_tv_scale', v); document.documentElement.style.setProperty('--scale', v); syncSettings(); };
+  $('s-theme').onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (!v) return; T.theme(v); syncSettings(); };
+  $('s-voice').onchange = (e) => { voice = e.target.value; T.post('/game/save', { voice }); browserOrServerSay('This is my storytelling voice.'); };
+})();
+</script>
+</body>
+</html>

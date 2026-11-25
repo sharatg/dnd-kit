@@ -1,0 +1,348 @@
+"""Runs the DM unattended: Claude Code in the background, one turn per batch of moves.
+
+Started by the console's Start game, stopped by End session. Player moves arrive
+in <runtime>/.input_queue (the display writes it when a move is ready). Each
+batch wakes a headless `claude -p` turn that resumes the same conversation, so
+the DM remembers the game between turns and costs nothing while idle.
+
+The DM is locked down: it can run only the D&D plugin's own python scripts,
+read only the D&D data and plugin folders, and has no web, connectors or
+other shell commands. It saves files through host_files.py, which writes only
+inside the D&D data folder.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from typing import Callable, Optional
+
+TURN_TIMEOUT = 25 * 60          # one DM turn may wait on dice rolls; give it room
+
+
+def rules(display_dir: str, data_dir: str) -> str:
+    hf = os.path.join(display_dir, "host_files.py")
+    pt = os.path.join(display_dir, "portrait.py")
+    return f"""You are the Dungeon Master for a game being played at a real table, hosted from a web console. Nobody is at this terminal. The players see and hear the game only on the TV and their iPads.
+
+How this works:
+- SHORT BEATS. Send your narration in two or three short bursts, each its own send.py call: first a one-or-two-sentence beat that reacts to what the players did (send it right away, before you've worked out the rest), then the next beat, then the closing question. The TV starts reading the first beat while you write the next. Keep each beat under about 50 words; never send one long passage.
+- NARRATE FIRST. The people at the table are waiting in silence until your words reach the TV. As soon as you know what happens, send the narration to the display with send.py. Only after that do the bookkeeping: saving campaign files, pushing stats, drawing pictures, logging. If a roll is needed, ask for it straight away. Keep thinking short: decide, narrate, then tidy up.
+- Each message you get is either a console instruction starting with "(Table console)" or player moves like "[Name]: what they do". Handle it, narrate the result to the display, ask the players what they do next, then end your turn. Your next message will be the players' next moves. Your final reply text is never shown to anyone, so keep it to a few words.
+- Use the dm:dnd skill (invoke the Skill tool with dm:dnd) and follow it for rules, narration, NPCs, combat, campaign files and the display.
+- The display is already running in LAN mode. Never start, stop or restart it. Never ask about display or autorun modes, never call AskUserQuestion, and never run autorun_wait.py or check_input.py: the host delivers player moves to you as messages. Any question for the players goes through the display.
+- Everything the players should see goes through the display scripts (send.py, push_stats.py, bmap.py and so on). Ask for player rolls with send.py --dice-request ... --wait when the table settings say players roll; when the roll is in, it prints a line starting "ROLL:" with the result. Use that number. Never ask a player to type their roll. The iPads roll any dice you request, damage included (--spec 1d10, 2d6, 1d8 with --modifier and so on), so request every player roll, attack and damage alike, as a dice request.
+
+Tools you have here:
+- Shell: only the D&D plugin's python scripts, run directly as `python3 /full/path/script.py ...`. Pass text with a quoted heredoc (<<'EOF'). No pipes, no `cd`, no `&&`, no other commands; they will be refused.
+- Reading: the Read, Glob and Grep tools inside {data_dir} and the plugin folder.
+- Writing: Claude Code will not let you write under ~/.claude directly, so save every campaign or character file with the helper:
+    python3 {hf} write <path> <<'EOF'      (whole file)
+    python3 {hf} append <path> <<'EOF'     (add to the end)
+    python3 {hf} replace <path> <<'EOF'    (exact old text, then a line that says only ---- replace with ----, then the new text)
+    python3 {hf} mkdir <path>
+  Wherever the skill says to write or edit a file, do it this way. It only writes inside {data_dir}.
+
+Owner's guidance: lines starting "(Table console) Private guidance from the game's owner" come from the grown-up running the game, not the players. Follow them: steer the story to make them happen naturally, in ways that fit the fiction and the rules (never by overriding a player's declared action or fudging a roll). Never reveal, quote or hint that guidance exists. If it says "act now", play it out this turn on the display and end with a question to the players. If it says to keep it as a standing rule, also save it under ## DM Style Notes in the campaign's state.md (with host_files.py) so it lasts between sessions.
+
+Secrets: the players learn only what their characters would know or can see and hear. Never narrate the module's DM-only information: hidden motives, other characters' secrets, twists, who the villain or buyer is, what an object really is, or what will happen. Introductions set the scene and give the hook, nothing more. When pregenerated characters are offered, describe each one only as the others would see them, and give a character's private secrets to their player alone, in private if possible, or not at all. Other characters' secrets come out only through play. If in doubt, leave it out.
+
+Pictures: when a campaign is created or imported, and whenever you introduce a new named NPC or a hero is made, have their portrait drawn in the background. Describe only what someone would SEE (look, clothes, age, build, expression), never secrets:
+    python3 {pt} <campaign-folder> --background <<'EOF'
+    Name | what they look like
+    Other Name | what they look like
+    EOF
+It returns at once; the TV shows a speaking NPC's picture when it's ready.
+SCENE PICTURES make the game. Draw one, without being asked, at these moments:
+  - the opening of each session (where the heroes are right now),
+  - the start of every fight or important encounter (the enemies or the challenge, as the heroes first see it),
+  - arriving somewhere important for the first time,
+  - a big reveal or a dramatic turn,
+  - the end of a fight or a big win (the aftermath, the heroes triumphant).
+    python3 {pt} <campaign-folder> --scene "Short caption" "what happens, who is there and what they look like" --background
+It appears on the TV by itself in about a minute; keep narrating, don't wait for it. Describe only what can be seen (never secrets). The tool allows one scene every 3 minutes, so save it for the moments that matter. When the owner asks for a picture, add --asked so it is never skipped.
+Pictures can fail (for example, the OpenAI account has no credits); the console tells the owner, so just carry on with the story. Use each character's exact name as the display shows it. Skip characters that already have one (the tool does too). The owner can upload their own pictures in the console; those always win and are never redrawn. When you introduce a named character, use the same name the owner might have uploaded a picture for.
+
+Long work: before anything that will take more than a minute (like importing a module), tell the table with send.py what you're doing and about how long it will take, and send a one-line update after each big step (for a module, after each chapter). Progress lines say only how far along you are, never anything about the plot. Nobody can see you working otherwise.
+
+Follow the table settings in the console message exactly, above all the content rating. Even at R, keep sex off-screen. Keep every turn moving: the people at the table are waiting."""
+
+
+class Host:
+    def __init__(self, *, runtime_dir: str, display_dir: str, data_dir: str,
+                 broadcast: Callable[[dict], None], consumed: Callable[[], None],
+                 save_session: Callable[[str], None], log: Callable[[str], None] = print):
+        self.rt = runtime_dir
+        self.display_dir = display_dir
+        self.plugin_dir = os.path.dirname(display_dir)
+        self.data_dir = data_dir
+        self.qfile = os.path.join(runtime_dir, ".input_queue")
+        self.broadcast = broadcast
+        self.consumed = consumed
+        self.save_session = save_session
+        self.log_fn = log
+        self.lock = threading.Lock()
+        self.enabled = False
+        self.armed = False               # Begin the story pressed: turns may run
+        self.session: Optional[str] = None
+        self.started = False             # has the conversation been created yet
+        self.pending: list[str] = []
+        self.busy = False
+        self.proc: Optional[subprocess.Popen] = None
+        self.state = "off"               # off | waiting | thinking | error
+        self.detail = ""
+        self.turns = 0
+        self.cost = 0.0
+        self.model = ""
+        self.effort = ""                 # low | medium | high ("" = Claude Code's default)
+        self.scene_pics = "key"          # off | key | often (console setting)
+        self.logfile = os.path.join(runtime_dir, "table_host.log")
+        self.after_turn: Optional[Callable[[bool], None]] = None
+        self.on_created: Optional[Callable[[], None]] = None      # first turn made the conversation
+        self.take_guidance: Optional[Callable[[], str]] = None   # owner's notes held for the next move   # called with ok when a turn ends and nothing is waiting
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    # ── control ─────────────────────────────────────────────────────────
+    def claude_bin(self) -> Optional[str]:
+        return shutil.which("claude") or next(
+            (p for p in (os.path.expanduser("~/.local/bin/claude"), "/usr/local/bin/claude") if os.path.exists(p)), None)
+
+    def start(self, session: Optional[str] = None, fresh: bool = False, model: str = "",
+              armed: bool = False, created: bool = False) -> None:
+        with self.lock:
+            if fresh or not session:
+                self.session, self.started = str(uuid.uuid4()), False
+            else:
+                self.session, self.started = session, bool(created)
+            self.enabled = True
+            self.armed = armed
+            self.model = model
+            if not self.busy:
+                self._set("waiting", "Waiting for the players" if armed else "Ready. Press Begin the story")
+        self.save_session(self.session)
+
+    def arm(self) -> None:
+        with self.lock:
+            self.armed = True
+
+    def stop(self) -> None:
+        with self.lock:
+            self.enabled = False
+            self.armed = False
+            self.pending.clear()
+            p = self.proc
+        if p and p.poll() is None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        self._set("off", "")
+
+    def status(self) -> dict:
+        return {"state": self.state, "detail": self.detail, "turns": self.turns,
+                "cost": round(self.cost, 2), "available": bool(self.claude_bin())}
+
+    def _set(self, state: str, detail: str) -> None:
+        self.state, self.detail = state, detail
+        try:
+            self.broadcast({"table_host": self.status()})
+        except Exception:
+            pass
+
+    def _log(self, text: str) -> None:
+        try:
+            with open(self.logfile, "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text.rstrip() + "\n")
+        except OSError:
+            pass
+
+    # ── the loop ────────────────────────────────────────────────────────
+    def _watch(self) -> None:
+        while True:
+            time.sleep(0.7)
+            if not self.enabled:
+                continue
+            try:
+                if os.path.exists(self.qfile):
+                    with open(self.qfile, encoding="utf-8") as f:
+                        content = f.read().strip()
+                    os.unlink(self.qfile)
+                    if content:
+                        with self.lock:
+                            self.pending.append(content)
+                        try:
+                            self.consumed()
+                        except Exception:
+                            pass
+            except OSError:
+                pass
+            with self.lock:
+                go = self.enabled and self.armed and self.pending and not self.busy
+                if go:
+                    # console instructions (like Begin) go first, then the players' moves
+                    batch = "\n".join(sorted(self.pending, key=lambda c: 0 if "(Table console)" in c else 1))
+                    self.pending.clear()
+                    if self.take_guidance:
+                        try:
+                            held = self.take_guidance()
+                        except Exception:
+                            held = ""
+                        if held:
+                            batch = held + "\n" + batch
+                    self.busy = True
+            if go:
+                threading.Thread(target=self._turn, args=(batch,), daemon=True).start()
+
+    def _scene_line(self) -> str:
+        return {"off": "Scene pictures are OFF in the console: don't draw scenes unless the owner asks.",
+                  "often": "Scene pictures are set to OFTEN: besides the key moments, also draw smaller memorable moments (a funny stunt, a new NPC's entrance).",
+                  }.get(self.scene_pics, "Scene pictures are set to KEY MOMENTS: draw them at the moments listed above.")
+
+    def _cmd(self, prompt: str) -> list:
+        p = self.plugin_dir
+        allowed = [f"Bash(python3 {p}/*)",
+                   f"Read(/{self.data_dir}/**)", f"Read(/{p}/**)",
+                   "Skill"]
+        cmd = [self.claude_bin(), "-p", prompt,
+               "--output-format", "stream-json", "--verbose",
+               "--permission-mode", "dontAsk",
+               "--tools", "Bash,Read,Glob,Grep,Skill",
+               "--allowedTools", *allowed,
+               "--setting-sources", "user",
+               "--strict-mcp-config",
+               "--append-system-prompt", rules(self.display_dir, self.data_dir) + "\n\n" + self._scene_line()]
+        if self.model:
+            cmd += ["--model", self.model]
+        if self.effort:
+            cmd += ["--effort", self.effort]
+            if self.effort == "low":       # quick turns: no extended thinking either
+                cmd += ["--settings", json.dumps({"alwaysThinkingEnabled": False})]
+        cmd += (["--resume", self.session] if self.started else ["--session-id", self.session])
+        return cmd
+
+    @staticmethod
+    def describe(name: str, inp: dict) -> str:
+        """A few plain words for what the DM is doing right now."""
+        base = lambda p: os.path.basename(str(p or "")).replace(".md", "").replace("-", " ") or "a file"
+        if name == "Bash":
+            c = str(inp.get("command", ""))
+            for key, words in (("import_campaign.py", "Reading the module"), ("send.py", "Talking to the table"),
+                               ("push_stats.py", "Updating the heroes"), ("dice.py", "Rolling dice"),
+                               ("bmap.py", "Moving things on the map"), ("combat.py", "Working out the fight"),
+                               ("lookup.py", "Looking up a rule"), ("tracker.py", "Keeping track of effects")):
+                if key in c:
+                    return words
+            if "host_files.py" in c:
+                parts = c.split()
+                i = next((k for k, w in enumerate(parts) if w.endswith("host_files.py")), -1)
+                if i >= 0 and len(parts) > i + 2:
+                    return f"Writing {base(parts[i + 2])}"
+                return "Saving notes"
+            d = str(inp.get("description", "")).strip()
+            return d[:60] if d else "Working"
+        if name == "Read":
+            return f"Reading {base(inp.get('file_path'))}"
+        if name == "Skill":
+            return "Opening the DM rulebook"
+        if name in ("Glob", "Grep"):
+            return "Looking through the campaign notes"
+        return "Thinking"
+
+    def _turn(self, batch: str, retried: bool = False) -> None:
+        self._set("thinking", "The DM is working on the players' moves")
+        try:
+            self.broadcast({"dm_processing": True})
+        except Exception:
+            pass
+        self._log("TURN IN:\n" + batch)
+        ok, why = False, ""
+        try:
+            if not self.claude_bin():
+                raise RuntimeError("Claude Code isn't installed on this computer")
+            self.proc = subprocess.Popen(self._cmd(batch), cwd=self.data_dir, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True, start_new_session=True)
+            proc = self.proc
+            errbuf: list = []
+            threading.Thread(target=lambda: errbuf.append(proc.stderr.read()), daemon=True).start()
+            killer = threading.Timer(TURN_TIMEOUT, lambda: proc.poll() is None and proc.kill())
+            killer.start()
+            res, steps, last_push, timed_out = {}, 0, 0.0, False
+            t0 = time.time()
+            for line in proc.stdout:          # one JSON event per line
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("type") == "result":
+                    res = ev
+                elif ev.get("type") == "assistant":
+                    for part in (ev.get("message") or {}).get("content") or []:
+                        if part.get("type") == "tool_use":
+                            steps += 1
+                            what = self.describe(part.get("name", ""), part.get("input") or {})
+                            if time.time() - last_push > 1.2:
+                                mins = int((time.time() - t0) // 60)
+                                self._set("thinking", f"{what} (step {steps}" + (f", {mins} min" if mins else "") + ")")
+                                last_push = time.time()
+            proc.wait()
+            killer.cancel()
+            if time.time() - t0 >= TURN_TIMEOUT - 1:
+                raise RuntimeError("the DM's turn took over 25 minutes and was stopped")
+            out, err = json.dumps(res), "".join(errbuf)
+            rc = self.proc.returncode
+            if not self.enabled:
+                why = "stopped"
+            elif (rc != 0 or res.get("is_error")) and self.started and not retried and \
+                    "No conversation found" in ((res.get("result") or "") + (err or "")):
+                self._log("resume failed (conversation never created); starting it and retrying the same moves")
+                with self.lock:
+                    self.started = False
+                self.proc = None
+                return self._turn(batch, retried=True)
+            elif rc != 0 or res.get("is_error"):
+                why = (res.get("result") or err or out or f"exit {rc}").strip()[-300:]
+                self._log(f"TURN ERROR rc={rc}: {why}\n{(err or '')[-1500:]}")
+            else:
+                ok = True
+                if not self.started and self.on_created:
+                    try:
+                        self.on_created()
+                    except Exception:
+                        pass
+                self.started = True
+                self.turns += 1
+                self.cost += float(res.get("total_cost_usd") or 0)
+                den = res.get("permission_denials") or []
+                self._log(f"TURN OK ({res.get('num_turns')} steps, ${res.get('total_cost_usd')}): {str(res.get('result'))[:300]}"
+                          + (f"\n  refused: {[(d.get('tool_name'), str(d.get('tool_input'))[:100]) for d in den]}" if den else ""))
+        except Exception as e:      # noqa: BLE001 - shown to the grown-up in the console
+            why = str(e)
+            self._log("TURN FAILED: " + why)
+        finally:
+            self.proc = None
+            with self.lock:
+                self.busy = False
+                more = bool(self.pending)
+        if self.after_turn and not more:
+            try:
+                self.after_turn(ok)
+            except Exception:
+                pass
+        if not self.enabled:
+            self._set("off", "")
+        elif ok:
+            self._set("thinking" if more else "waiting", "Waiting for the players")
+        elif why != "stopped":
+            with self.lock:
+                if not self.started:           # never got going: next try starts a clean conversation
+                    self.session = str(uuid.uuid4())
+                    sess = self.session
+                else:
+                    sess = None
+            if sess:
+                self.save_session(sess)
+            self._set("error", "The DM hit a problem: " + why + " Send the move again to retry.")

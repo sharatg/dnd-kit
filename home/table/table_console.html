@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="needs-token" content="{{ needs_token }}">
+<meta name="dnd-token" content="{{ lan_token }}">
+<title>Game console</title>
+{% include "table_common.html" %}
+<style>
+  body { font-size: 16px; }
+  .wrap { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100%; }
+  nav { background: var(--panel); border-right: 1px solid var(--line); padding: 24px 18px; display: flex; flex-direction: column; gap: 8px; }
+  nav .brand { font-family: var(--display); font-size: 20px; color: var(--gold); margin-bottom: 14px; }
+  nav button { text-align: left; height: 46px; padding: 0 14px; border-radius: 10px; border: 0; background: transparent; font: 600 15px var(--sans); cursor: pointer; color: var(--ink2); }
+  nav button[aria-current="page"] { background: var(--panel2); color: var(--ink); }
+  nav .k { margin-top: 18px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); padding: 0 14px; }
+  nav .links { margin-top: auto; display: flex; flex-direction: column; gap: 6px; font-size: 14px; padding: 0 14px; }
+  nav .links a { color: var(--mute); }
+  main { padding: 32px 40px 120px; max-width: 1100px; width: 100%; }
+  h1 { margin: 0 0 6px; font-family: var(--display); font-size: 30px; }
+  .lead { margin: 0 0 26px; color: var(--mute); }
+  section.grp { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px 24px; margin-bottom: 18px; }
+  section.grp h2 { margin: 0 0 16px; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+  .f { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: center; padding: 10px 0; }
+  .f > label, .f > .lbl { font-weight: 600; color: var(--ink2); }
+  .f .hint { grid-column: 2; margin-top: -8px; font-size: 13px; color: var(--mute); }
+  input[type=text], input[type=password], select { height: 46px; width: 100%; max-width: 460px; border-radius: 10px; border: 1px solid var(--line2);
+    background: var(--bg); color: var(--ink); font: 500 16px var(--sans); padding: 0 12px; }
+  .seg { display: flex; flex-wrap: wrap; gap: 8px; }
+  .seg button, .chipbtn { min-height: 44px; padding: 6px 16px; border-radius: 10px; border: 1px solid var(--line2); background: var(--panel2);
+    font: 600 15px var(--sans); cursor: pointer; color: var(--ink2); display: inline-flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+  .seg button small { font-weight: 500; font-size: 12px; color: var(--mute); }
+  .seg button[aria-pressed="true"], .chipbtn[aria-pressed="true"] { background: var(--greenbg); border: 2px solid var(--greenline); color: var(--ink); }
+  .switch { width: 58px; height: 32px; border-radius: 16px; border: 0; background: var(--line2); position: relative; cursor: pointer; }
+  .switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 12px; background: var(--ink); transition: left .15s; }
+  .switch[aria-checked="true"] { background: var(--green); } .switch[aria-checked="true"]::after { left: 30px; }
+  .bar { position: fixed; left: 250px; right: 0; bottom: 0; padding: 16px 40px; background: var(--panel); border-top: 1px solid var(--line);
+    display: flex; gap: 12px; align-items: center; justify-content: flex-end; }
+  .bar .note { margin-right: auto; color: var(--mute); font-size: 14px; }
+  .btn { height: 50px; padding: 0 22px; border-radius: 12px; border: 1px solid var(--line2); background: var(--panel2); font: 700 16px var(--sans); cursor: pointer; color: var(--ink); }
+  .btn.go { background: var(--gold); color: #1A130C; border-color: var(--gold); }
+  .btn.danger { color: var(--red); border-color: var(--redline); background: transparent; }
+  .btn.small { height: 40px; padding: 0 14px; font-size: 14px; }
+  .warnbox { margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: var(--redbg); border: 1px solid var(--redline); color: var(--ink2); font-size: 14px; grid-column: 2; }
+  /* lobby */
+  .lobby { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+  .invite { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .invite .addr { font-size: 22px; font-weight: 600; }
+  .invite .code { font: 800 96px var(--sans); letter-spacing: .1em; color: var(--gold2); line-height: 1.05; }
+  .invite .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+  .dev { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .dev .dot { width: 12px; height: 12px; border-radius: 6px; background: var(--faint); flex-shrink: 0; }
+  .dev .dot.on { background: var(--green); }
+  .dev .who { font-weight: 700; } .dev .meta { color: var(--mute); font-size: 13px; }
+  .dev .sp { margin-left: auto; display: flex; gap: 8px; }
+  .missing { color: var(--mute); padding: 12px 0; }
+  .toast { position: fixed; top: 20px; right: 20px; padding: 12px 18px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line2); z-index: 5; }
+  .sumgrid { display: grid; grid-template-columns: 160px 1fr; gap: 8px 14px; font-size: 15px; } .sumgrid span:nth-child(odd) { color: var(--mute); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav aria-label="Console">
+    <span class="brand">Game console</span>
+    <button type="button" id="nav-setup" aria-current="page">Set up the game</button>
+    <button type="button" id="nav-lobby">Invite &amp; players</button>
+    <button type="button" id="nav-pics">Pictures</button>
+    <span class="k">Screens</span>
+    <div class="links">
+      <a href="/tv" target="_blank" rel="noopener">Open the TV screen here</a>
+      <a href="/classic" target="_blank" rel="noopener">Old all-in-one page</a>
+      <a href="/map/dm" target="_blank" rel="noopener">DM battle map</a>
+    </div>
+  </nav>
+
+  <main id="setup">
+    <h1>Set up tonight's game</h1>
+    <p class="lead">Choose how the game should feel. Press <b>Start game</b> to get the code for the iPads and TV. You can change most of this later.</p>
+
+    <section class="grp"><h2>The game</h2>
+      <div class="f"><span class="lbl">Campaign</span><div class="seg" data-key="campaign_mode">
+        <button type="button" data-v="continue">Continue a campaign<small>pick up where you left off</small></button>
+        <button type="button" data-v="new">Start a new campaign<small>a brand-new world and heroes</small></button></div></div>
+      <div id="mode-continue">
+        <div class="f"><label for="f-camp">Which campaign</label><select id="f-camp"></select></div>
+        <div class="f"><span class="lbl">Heroes at the table</span><div class="seg" id="f-heroes"></div></div>
+      </div>
+      <div id="mode-new" hidden>
+        <div class="f"><label for="f-newname">Campaign name</label><input type="text" id="f-newname" maxlength="60" placeholder="The Sky Pirates of Cloudreach"></div>
+        <div class="f"><span class="lbl">Adventure module <span style="font-weight:500;color:var(--mute)">(optional)</span></span>
+          <div style="display:flex;flex-direction:column;gap:8px;max-width:620px">
+            <div id="modbox" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <label class="btn small" for="f-module" style="display:inline-flex;align-items:center;cursor:pointer">Upload a module…</label>
+              <input type="file" id="f-module" accept=".pdf,.docx,.md,.markdown,.txt" style="position:absolute;width:1px;height:1px;opacity:0">
+              <span id="modname" style="color:var(--ink2)"></span>
+              <button type="button" class="btn small danger" id="f-modremove" hidden>Remove</button>
+            </div>
+            <progress id="modprog" max="100" value="0" hidden style="width:100%;height:10px"></progress>
+          </div>
+          <span class="hint">A PDF, Word, Markdown or text adventure. The DM reads it and runs the campaign from it. Leave it out to make one up.</span></div>
+        <div class="f"><label for="f-idea" id="idealbl">The idea</label><textarea id="f-idea" rows="3" maxlength="600" placeholder="Pirates on a flying ship hunting a lost treasure island. Lots of silly animals." style="width:100%;max-width:620px;border-radius:10px;border:1px solid var(--line2);background:var(--bg);color:var(--ink);font:500 16px var(--sans);padding:10px 12px;resize:vertical"></textarea>
+          <span class="hint">A sentence or two is plenty. Leave it empty and the DM will ask the players what they want.</span></div>
+        <div class="f"><label for="f-player">Players tonight</label><div style="display:flex;flex-direction:column;gap:10px;max-width:620px">
+          <div style="display:flex;gap:10px"><input type="text" id="f-player" maxlength="40" placeholder="A player's name" autocomplete="off"><button type="button" class="btn small" id="f-addplayer">Add</button></div>
+          <div class="seg" id="f-players"></div></div>
+          <span class="hint">Each player picks their name on their iPad. The DM helps everyone make a hero at the table.</span></div>
+      </div>
+      <div class="f"><label for="f-name">Tonight's game name</label><input type="text" id="f-name" placeholder="Friday night adventure"></div>
+    </section>
+
+    <section class="grp"><h2>Feel</h2>
+      <div class="f"><span class="lbl">Tone</span><div class="seg" data-key="tone">
+        <button type="button" data-v="cozy">Cozy<small>gentle, warm</small></button>
+        <button type="button" data-v="adventurous">Adventurous<small>action and wonder</small></button>
+        <button type="button" data-v="spooky">Spooky<small>shivers, not nightmares</small></button>
+        <button type="button" data-v="silly">Silly<small>jokes first</small></button></div></div>
+      <div class="f"><span class="lbl">Content rating</span><div class="seg" data-key="rating">
+        <button type="button" data-v="kids">Kids (G)<small>no blood, no scares</small></button>
+        <button type="button" data-v="pg">PG<small>cartoon fights</small></button>
+        <button type="button" data-v="pg13">PG-13<small>real danger, mild words</small></button>
+        <button type="button" data-v="r">R<small>adults only</small></button></div>
+        <div class="warnbox" id="r-warn" hidden>R allows graphic violence, strong language and dark adult themes. Use it only when every player is an adult.</div></div>
+      <div class="f"><span class="lbl">Difficulty</span><div class="seg" data-key="difficulty">
+        <button type="button" data-v="easy">Easy<small>heroes rarely fall</small></button>
+        <button type="button" data-v="standard">Standard</button>
+        <button type="button" data-v="hard">Hard<small>plans matter</small></button></div></div>
+      <div class="f"><span class="lbl">Wild ideas</span><div class="seg" data-key="permissiveness">
+        <button type="button" data-v="strict">By the rules<small>only what the hero can do</small></button>
+        <button type="button" data-v="balanced">Balanced<small>bend the rules a little</small></button>
+        <button type="button" data-v="generous">Say yes<small>reskin anything, keep it fair</small></button></div>
+        <span class="hint">How the DM treats requests like "I do a laser kick".</span></div>
+    </section>
+
+    <section class="grp"><h2>At the table</h2>
+      <div class="f"><span class="lbl">Who rolls the dice</span><div class="seg" data-key="dice">
+        <button type="button" data-v="players">Players tap to roll</button>
+        <button type="button" data-v="dm">The DM rolls everything</button></div></div>
+      <div class="f"><span class="lbl">Who reads the story</span><div class="seg" data-key="voice_engine" id="f-engine">
+        <button type="button" data-v="local">This computer<small>free, its own voices</small></button>
+        <button type="button" data-v="openai">OpenAI<small>gpt-realtime-2, works anywhere</small></button></div>
+        <span class="hint" id="enginehint"></span></div>
+      <div class="f"><span class="lbl">Talk button listens with</span><div class="seg" data-key="hear_engine">
+        <button type="button" data-v="device">The iPad itself<small>free</small></button>
+        <button type="button" data-v="openai">OpenAI<small>gpt-realtime-whisper</small></button></div>
+        <span class="hint">OpenAI listening needs the https address (or this same computer). On the plain address, and in the iPad app, the iPad listens itself.</span></div>
+      <div class="f"><label for="f-voice">Narrator voice</label><div style="display:flex;gap:10px;align-items:center"><select id="f-voice"></select><button type="button" class="btn small" id="f-sample">Hear it on the TV</button></div></div>
+      <div class="f"><span class="lbl">Read the story aloud on the TV</span><button type="button" class="switch" role="switch" id="f-narr" aria-checked="true" aria-label="Read the story aloud on the TV"></button>
+        <span class="hint">The words appear as the narrator says them.</span></div>
+      <div class="f"><span class="lbl">DM speed</span><div class="seg" data-key="dm_effort">
+        <button type="button" data-v="low">Quick<small>fast answers, less pondering</small></button>
+        <button type="button" data-v="medium">Balanced</button>
+        <button type="button" data-v="high">Thorough<small>slower, thinks hardest</small></button></div>
+        <span class="hint">Applies from the DM's next turn, even mid-game.</span></div>
+      <div class="f"><span class="lbl">The DM runs by itself</span><button type="button" class="switch" role="switch" id="f-host" aria-checked="true" aria-label="The DM runs by itself"></button>
+        <span class="hint">Start game also starts the DM in the background on this computer. Turn off only if you run the DM yourself in Claude Code.</span></div>
+      <div class="f"><span class="lbl">Sound effects</span><button type="button" class="switch" role="switch" id="f-sfx" aria-checked="true" aria-label="Sound effects"></button></div>
+    </section>
+
+    <section class="grp"><h2>Pictures</h2>
+      <div class="f"><label for="f-key">OpenAI API key</label><div style="display:flex;gap:10px;align-items:center;max-width:620px"><input type="password" id="f-key" autocomplete="off" placeholder="sk-…"><button type="button" class="btn small" id="f-keysave">Save key</button></div>
+        <span class="hint" id="keystate">Used for pictures and the OpenAI voice. Stored only on this computer.</span></div>
+      <div class="f"><label for="f-imodel">Image model</label><input type="text" id="f-imodel" placeholder="chatgpt-image-latest"></div>
+      <div class="f"><span class="lbl">Picture style</span><div class="seg" id="f-stylepre">
+        <button type="button" data-v="Storybook watercolor illustration, soft ink outlines, warm light, painted paper texture, friendly and expressive faces">Storybook<small>watercolor</small></button>
+        <button type="button" data-v="Japanese ukiyo-e woodblock print, bold outlines, flat color, washi paper texture, Edo period details">Woodblock<small>ukiyo-e</small></button>
+        <button type="button" data-v="Anime key art, clean cel shading, vivid colors, dramatic lighting, expressive eyes">Anime<small>cel-shaded</small></button>
+        <button type="button" data-v="Painterly fantasy portrait, oil paint brushwork, rich color, rim lighting, detailed costume">Painterly<small>classic fantasy</small></button>
+        <button type="button" data-v="custom">Custom<small>write your own</small></button></div></div>
+      <div class="f" id="stylerow"><span class="lbl"><button type="button" class="btn small" id="f-adv" aria-expanded="false">Advanced</button></span><span class="hint" style="grid-column:2;margin:0">See or edit the exact style words sent with every picture.</span></div>
+      <div class="f" id="styleedit" hidden><label for="f-style">Style words</label><textarea id="f-style" rows="3" maxlength="500" style="width:100%;max-width:620px;border-radius:10px;border:1px solid var(--line2);background:var(--bg);color:var(--ink);font:500 15px var(--sans);padding:10px 12px;resize:vertical"></textarea>
+        <span class="hint">Added to every portrait prompt, so all the pictures match. The content rating is added too.</span></div>
+      <div class="f"><span class="lbl">Picture quality</span><div class="seg" data-key="image_quality">
+        <button type="button" data-v="low">Low<small>about 1¢ each</small></button>
+        <button type="button" data-v="medium">Medium<small>3¢ portrait, 5¢ scene</small></button>
+        <button type="button" data-v="high">High<small>13¢ portrait, 20¢ scene</small></button></div>
+        <span class="hint">Prices are for chatgpt-image-latest.</span></div>
+      <div class="f"><span class="lbl">OpenAI cost so far</span><span data-spend></span></div>
+      <div class="f"><label for="f-cap">OpenAI limit per game ($)</label><input type="text" inputmode="decimal" id="f-cap">
+        <span class="hint">When the estimate reaches this, OpenAI voice, Talk and pictures stop. The TV uses its built-in voice. 0 means no limit.</span></div>
+      <div class="f"><span class="lbl">Scene pictures</span><div class="seg" data-key="scene_pics">
+        <button type="button" data-v="off">Off<small>only when you ask</small></button>
+        <button type="button" data-v="key">Key moments<small>openings, fights, arrivals, big wins</small></button>
+        <button type="button" data-v="often">Often<small>more memorable moments too</small></button></div>
+        <span class="hint">Wide pictures that appear on the TV. At most one every 3 minutes; pictures you ask for always come through.</span></div>
+      <div class="f"><span class="lbl">Draw NPC portraits ahead of time</span><button type="button" class="switch" role="switch" id="f-portraits" aria-checked="true" aria-label="Draw NPC portraits ahead of time"></button></div>
+    </section>
+  </main>
+
+  <main id="pics" hidden>
+    <h1>Pictures</h1>
+    <p class="lead">Everyone in the campaign and their picture. Upload your own illustration for anyone. Your pictures are used everywhere and never redrawn, so they cost no OpenAI credits.</p>
+    <div class="f" style="grid-template-columns:120px minmax(0,1fr)"><label for="pic-camp">Campaign</label><select id="pic-camp"></select></div>
+    <div class="f" style="grid-template-columns:120px minmax(0,1fr)"><label for="pic-newname">Add someone</label>
+      <div style="display:flex;gap:10px;max-width:620px"><input type="text" id="pic-newname" maxlength="60" placeholder="A character's name, exactly as the story uses it"><button type="button" class="btn small" id="pic-newbtn">Upload picture…</button></div></div>
+    <input type="file" id="pic-file" accept="image/png,image/jpeg,image/webp" style="position:absolute;width:1px;height:1px;opacity:0">
+    <div id="pic-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px;margin-top:10px"></div>
+  </main>
+
+  <main id="lobby" hidden>
+    <p data-spend style="margin:0 0 12px;color:var(--mute);font-size:14px"></p>
+    <div id="notices" role="status" aria-live="polite"></div>
+    <h1 id="l-title">Game is live</h1>
+    <p class="lead" id="l-lead">Put the code on the TV. Each iPad goes to the address, types the code and picks a hero.</p>
+    <div class="lobby">
+      <section class="grp invite"><h2>Invite</h2>
+        <span class="addr" id="l-addr"></span>
+        <span class="code" id="l-code">----</span>
+        <div class="row">
+          <button type="button" class="btn" id="l-show">Show code on the TV</button>
+          <button type="button" class="btn" id="l-newcode">New code</button>
+        </div>
+      </section>
+      <section class="grp"><h2>Who has joined</h2><div id="l-devs"></div><div id="l-missing"></div></section>
+    </div>
+    <section class="grp" id="dmcard"><h2>The DM</h2>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <span class="dot" id="dmdot" style="width:14px;height:14px;border-radius:7px;background:var(--faint);flex-shrink:0"></span>
+        <span id="dmstate" style="font-weight:700;font-size:17px">Off</span>
+        <span id="dmdetail" style="color:var(--mute);flex:1;min-width:200px"></span>
+        <span class="seg" id="dm-speed" style="gap:6px"><button type="button" data-v="low">Quick</button><button type="button" data-v="medium">Balanced</button><button type="button" data-v="high">Thorough</button></span>
+        <button type="button" class="btn small" id="dm-restart">Restart DM</button>
+        <button type="button" class="btn small danger" id="dm-stop">Stop DM</button>
+      </div>
+    </section>
+    <section class="grp" id="guidecard"><h2>Guide the DM</h2>
+      <p style="margin:-6px 0 14px;color:var(--mute)">Private notes from you to the DM. The players never see them, and the DM won't mention them. It steers the story to make them happen, fairly, without overriding anyone's move.</p>
+      <div class="seg" id="g-ideas" style="margin-bottom:10px">
+        <button type="button" data-t="Pick up the pace: less description, more action.">Speed things up</button>
+        <button type="button" data-t="Bring this scene to a satisfying close and move the story on.">Wrap up this scene</button>
+        <button type="button" data-t="Give the quieter player a moment to shine.">Spotlight the quiet one</button>
+        <button type="button" data-t="Make the current fight a little easier.">Ease up</button>
+        <button type="button" data-t="Raise the stakes: something surprising happens that changes the situation.">Add a twist</button>
+        <button type="button" data-t="Reward the players' creativity with a small win.">Small win</button>
+      </div>
+      <textarea id="g-text" rows="3" maxlength="1200" placeholder="For example: have the Black Mist boss turn up at the docks tonight. Or: let Luffy save the day at some point." style="width:100%;border-radius:10px;border:1px solid var(--line2);background:var(--bg);color:var(--ink);font:500 16px var(--sans);padding:10px 12px;resize:vertical"></textarea>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:12px">
+        <div class="seg" id="g-when">
+          <button type="button" data-v="now">Act on it now<small>the DM takes a turn right away</small></button>
+          <button type="button" data-v="next" aria-pressed="true">With the next move<small>shapes the DM's next reply</small></button>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;color:var(--ink2);cursor:pointer"><input type="checkbox" id="g-standing" style="width:20px;height:20px"> Keep as a standing rule for this campaign</label>
+        <button type="button" class="btn go" id="g-send" style="margin-left:auto">Send to the DM</button>
+      </div>
+      <div id="g-log" style="margin-top:16px"></div>
+    </section>
+    <section class="grp"><h2>Tonight's settings</h2><div class="sumgrid" id="l-sum"></div></section>
+  </main>
+</div>
+
+<div class="bar" id="bar-setup">
+  <span class="note" id="savenote"></span>
+  <button type="button" class="btn" id="b-save">Save draft</button>
+  <button type="button" class="btn go" id="b-start">Start game</button>
+</div>
+<div class="bar" id="bar-lobby" hidden>
+  <span class="note" id="lobbynote"></span>
+  <button type="button" class="btn" id="b-edit">Edit settings</button>
+  <button type="button" class="btn danger" id="b-end">End session</button>
+  <button type="button" class="btn go" id="b-begin">Begin the story</button>
+</div>
+
+<dialog id="enddlg" aria-labelledby="endtitle" style="border:1px solid var(--line2);border-radius:20px;background:var(--panel);color:var(--ink);padding:28px;width:min(520px,90vw)">
+  <h2 id="endtitle" style="margin:0 0 10px;font-family:var(--display);color:var(--gold)">Save tonight's game first?</h2>
+  <p id="endtext" style="margin:0 0 22px;color:var(--ink2);line-height:1.5">The DM wraps up the scene on the TV, writes the session log and campaign notes, and then the game ends by itself. It usually takes a minute or two.</p>
+  <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
+    <button type="button" class="btn" id="end-cancel">Cancel</button>
+    <button type="button" class="btn danger" id="end-nosave">End without saving</button>
+    <button type="button" class="btn go" id="end-save">Save and end</button>
+  </div>
+</dialog>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let G = {}, form = {};
+  const LABEL = {
+    tone: { cozy: 'Cozy', adventurous: 'Adventurous', spooky: 'Spooky', silly: 'Silly' },
+    rating: { kids: 'Kids (G)', pg: 'PG', pg13: 'PG-13', r: 'R' },
+    difficulty: { easy: 'Easy', standard: 'Standard', hard: 'Hard' },
+    permissiveness: { strict: 'By the rules', balanced: 'Balanced', generous: 'Say yes' },
+    dice: { players: 'Players tap to roll', dm: 'The DM rolls' },
+  };
+  function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.setAttribute('role', 'status'); d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
+
+  function show(view) {
+    $('pics').hidden = view !== 'pics'; $('nav-pics').toggleAttribute('aria-current', view === 'pics'); if (view === 'pics') { $('nav-pics').setAttribute('aria-current', 'page'); loadPics(); }
+    $('setup').hidden = view !== 'setup'; $('bar-setup').hidden = view !== 'setup';
+    $('lobby').hidden = view !== 'lobby'; $('bar-lobby').hidden = view !== 'lobby';
+    $('nav-setup').toggleAttribute('aria-current', view === 'setup'); if (view === 'setup') $('nav-setup').setAttribute('aria-current', 'page');
+    $('nav-lobby').toggleAttribute('aria-current', view === 'lobby'); if (view === 'lobby') $('nav-lobby').setAttribute('aria-current', 'page');
+    $('b-start').textContent = G.status === 'live' ? 'Save and go to invite' : 'Start game';
+  }
+  $('nav-setup').onclick = () => show('setup');
+  $('nav-lobby').onclick = () => { if (G.status === 'live' || G.status === 'ending') show('lobby'); else toast('Press Start game first.'); };
+  $('nav-pics').onclick = () => show('pics');
+  let picFor = '';
+  function loadPics() {
+    const sel = $('pic-camp');
+    if (!sel.options.length) (G.campaigns || []).forEach(c => sel.add(new Option(c.title, c.id)));
+    if (!sel.value) sel.value = G.campaign || (G.campaigns && G.campaigns[0] ? G.campaigns[0].id : '');
+    const camp = sel.value, bust = Date.now();
+    T.get('/campaign-cast?campaign=' + encodeURIComponent(camp)).then(cast => {
+      $('pic-grid').innerHTML = cast.length ? cast.map(c => {
+        const src = '/portrait/' + encodeURIComponent(c.name) + '?campaign=' + encodeURIComponent(camp) + '&v=' + bust;
+        const img = c.picture
+          ? '<a href="' + src + '" target="_blank" rel="noopener"><img src="' + src + '" alt="' + T.esc(c.name) + '" loading="lazy" style="display:block;width:100%;aspect-ratio:1;object-fit:cover"></a>'
+          : '<div style="aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:var(--panel2);color:var(--faint);font-size:14px">No picture yet</div>';
+        const tag = c.source === 'uploaded' ? 'Your picture' : (c.picture ? 'Drawn' : '');
+        return '<figure style="margin:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden">' + img +
+          '<figcaption style="padding:10px 12px;display:flex;flex-direction:column;gap:8px"><span style="font-weight:600">' + T.esc(c.name) + '</span>' +
+          '<span style="font-size:12px;color:var(--mute)">' + T.esc(c.kind) + (tag ? ' · ' + tag : '') + '</span>' +
+          '<span style="display:flex;gap:6px"><button type="button" class="btn small" data-up="' + T.esc(c.name) + '">' + (c.picture ? 'Replace' : 'Upload') + '</button>' +
+          (c.picture ? '<button type="button" class="btn small danger" data-rm="' + T.esc(c.name) + '">Remove</button>' : '') + '</span></figcaption></figure>';
+      }).join('') : '<p style="color:var(--mute)">No characters found for this campaign yet.</p>';
+    }).catch(() => { $('pic-grid').innerHTML = '<p style="color:var(--mute)">Could not load the cast.</p>'; });
+  }
+  $('pic-grid').onclick = async (e) => {
+    const up = e.target.closest('[data-up]'), rm = e.target.closest('[data-rm]');
+    if (up) { picFor = up.dataset.up; $('pic-file').value = ''; $('pic-file').click(); }
+    if (rm) {
+      if (!confirm('Remove the picture of ' + rm.dataset.rm + '? (If pictures are on, the DM may draw a new one.)')) return;
+      await T.post('/game/portrait/delete', { campaign: $('pic-camp').value, name: rm.dataset.rm }); loadPics();
+    }
+  };
+  $('pic-newbtn').onclick = () => {
+    const n = $('pic-newname').value.trim(); if (!n) { toast("Type the character's name first."); $('pic-newname').focus(); return; }
+    picFor = n; $('pic-file').value = ''; $('pic-file').click();
+  };
+  $('pic-file').onchange = () => {
+    const file = $('pic-file').files[0]; if (!file || !picFor) return;
+    const fd = new FormData(); fd.append('file', file); fd.append('name', picFor); fd.append('campaign', $('pic-camp').value);
+    const x = new XMLHttpRequest(); x.open('POST', '/game/portrait');
+    x.setRequestHeader('X-DND-Token', T.token); x.setRequestHeader('X-DND-Device', T.device);
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {}
+      if (x.status !== 200 || !j.ok) { toast(j.error || 'Upload failed (' + x.status + ')'); return; }
+      toast('Saved a picture of ' + j.name); $('pic-newname').value = ''; loadPics(); };
+    x.onerror = () => toast('Upload failed');
+    x.send(fd);
+  };
+  $('pic-camp').onchange = loadPics;
+
+  // segmented choices
+  document.querySelectorAll('.seg[data-key]').forEach(seg => {
+    seg.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (seg.dataset.key === 'voice_engine') { form[voiceField()] = $('f-voice').value; form.voice_engine = b.dataset.v; fillVoices(); }
+      form[seg.dataset.key] = b.dataset.v; paint();
+    });
+  });
+  function switchOf(id, key) { $(id).onclick = () => { form[key] = !form[key]; paint(); }; }
+  switchOf('f-narr', 'narrate_tv'); switchOf('f-host', 'auto_host'); switchOf('f-sfx', 'sfx'); switchOf('f-portraits', 'portraits');
+
+  function heroesFor(campId) { const c = (G.campaigns || []).find(x => x.id === campId); return c ? c.heroes : (G.party || []); }
+  function paint() {
+    document.querySelectorAll('.seg[data-key]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', form[seg.dataset.key] === b.dataset.v)));
+    [['f-narr', 'narrate_tv'], ['f-sfx', 'sfx'], ['f-portraits', 'portraits'], ['f-host', 'auto_host']].forEach(([id, k]) => $(id).setAttribute('aria-checked', !!form[k]));
+    $('r-warn').hidden = form.rating !== 'r';
+    const isNew = form.campaign_mode === 'new';
+    $('mode-new').hidden = !isNew; $('mode-continue').hidden = isNew;
+    $('f-players').innerHTML = (form.players || []).map(n => '<button type="button" class="chipbtn" aria-pressed="true" data-p="' + T.esc(n) + '" aria-label="Remove ' + T.esc(n) + '">' + T.esc(n) + ' ✕</button>').join('') || '<span style="color:var(--mute)">No players yet.</span>';
+    const hs = heroesFor(form.campaign);
+    $('f-heroes').innerHTML = hs.length ? hs.map(h => '<button type="button" class="chipbtn" data-h="' + T.esc(h) + '" aria-pressed="' + (form.heroes || []).includes(h) + '">' + T.esc(h) + '</button>').join('') : '<span style="color:var(--mute)">No hero sheets found for this campaign.</span>';
+  }
+  $('f-heroes').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const h = b.dataset.h; const s = new Set(form.heroes || []);
+    s.has(h) ? s.delete(h) : s.add(h); form.heroes = heroesFor(form.campaign).filter(x => s.has(x)); paint();
+  };
+  function fmtSize(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function showModule(m) {
+    $('modname').textContent = m ? m.name + ' · ' + fmtSize(m.size) : 'No module: the DM will make the adventure up.';
+    $('f-modremove').hidden = !m;
+    $('idealbl').textContent = m ? 'Extra wishes' : 'The idea';
+    $('f-idea').placeholder = m ? 'Anything to change? For example: make it less scary, add a talking cat.' : 'Pirates on a flying ship hunting a lost treasure island. Lots of silly animals.';
+  }
+  $('f-module').onchange = () => {
+    const file = $('f-module').files[0]; if (!file) return;
+    if (!/\.(pdf|docx|md|markdown|txt)$/i.test(file.name)) { toast('Use a PDF, Word, Markdown or text file.'); return; }
+    const fd = new FormData(); fd.append('file', file);
+    const x = new XMLHttpRequest(); x.open('POST', '/game/module');
+    x.setRequestHeader('X-DND-Token', T.token); x.setRequestHeader('X-DND-Device', T.device);
+    $('modprog').hidden = false; $('modprog').value = 0; $('modname').textContent = 'Uploading ' + file.name + '…';
+    x.upload.onprogress = (e) => { if (e.lengthComputable) $('modprog').value = Math.round(e.loaded / e.total * 100); };
+    x.onload = () => {
+      $('modprog').hidden = true; $('f-module').value = '';
+      let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {}
+      if (x.status !== 200 || !j.ok) { toast(j.error || 'Upload failed (' + x.status + ')'); showModule(G.module); return; }
+      G.module = j.module; showModule(j.module);
+      if (!$('f-newname').value.trim() && j.new_name) $('f-newname').value = j.new_name;
+      toast('Module uploaded');
+    };
+    x.onerror = () => { $('modprog').hidden = true; toast('Upload failed. Is this computer on the home Wi-Fi?'); showModule(G.module); };
+    x.send(fd);
+  };
+  $('f-modremove').onclick = async () => { await T.post('/game/module/remove'); G.module = null; showModule(null); };
+  function addPlayer() {
+    const n = $('f-player').value.trim(); if (!n) return;
+    form.players = form.players || [];
+    if (!form.players.some(x => x.toLowerCase() === n.toLowerCase())) form.players.push(n);
+    $('f-player').value = ''; $('f-player').focus(); paint();
+  }
+  $('f-addplayer').onclick = addPlayer;
+  $('f-player').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addPlayer(); } });
+  $('f-players').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; form.players = (form.players || []).filter(x => x !== b.dataset.p); paint(); };
+  $('f-camp').onchange = () => { form.campaign = $('f-camp').value; form.heroes = heroesFor(form.campaign).slice(); paint(); };
+
+  function paintStyle() {
+    const v = $('f-style').value.trim(); const btns = [...$('f-stylepre').querySelectorAll('button')];
+    const preset = btns.some(b => b.dataset.v === v);
+    btns.forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v || (b.dataset.v === 'custom' && !preset)));
+  }
+  $('f-stylepre').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.v === 'custom') { $('styleedit').hidden = false; $('f-adv').setAttribute('aria-expanded', 'true'); $('f-style').focus(); }
+    else $('f-style').value = b.dataset.v;
+    paintStyle();
+  };
+  $('f-style').oninput = paintStyle;
+  $('f-adv').onclick = () => { const open = $('styleedit').hidden; $('styleedit').hidden = !open; $('f-adv').setAttribute('aria-expanded', open); };
+  function collect() {
+    form.name = $('f-name').value.trim(); form.new_name = $('f-newname').value.trim(); form.new_idea = $('f-idea').value.trim(); form[voiceField()] = $('f-voice').value; form.image_model = $('f-imodel').value.trim(); if (/^\d+(\.\d+)?$/.test($('f-cap').value.trim())) form.spend_cap = +$('f-cap').value.trim(); form.image_style = $('f-style').value.trim();
+    return Object.assign({}, form);
+  }
+  const voiceField = () => form.voice_engine === 'openai' ? 'voice_openai' : 'voice';
+  function fillVoices() {
+    const list = (form.voice_engine === 'openai' ? G.voices_openai : G.voices_local) || [], vs = $('f-voice');
+    vs.innerHTML = ''; list.forEach(v => vs.add(new Option(v, v)));
+    const want = form[voiceField()] || (form.voice_engine === 'openai' ? 'Cedar' : '');
+    vs.value = list.includes(want) ? want : (list.includes(G.narrator_voice) ? G.narrator_voice : list[0] || '');
+    $('enginehint').textContent = form.voice_engine === 'openai'
+      ? (G.openai_key ? 'About 9 cents per minute of speech.' : 'Save an OpenAI API key under Pictures first.')
+      : (G.has_local ? '' : 'No voice server is set up on this computer. Choose OpenAI, or the TV uses its own built-in voice.');
+  }
+  function paintSpend() {
+    const s = G.spend; if (!s) return;
+    const m = v => '$' + (v || 0).toFixed(2), odd = s.month.unpriced ? ', plus ' + s.month.unpriced + ' call(s) with unknown prices' : '';
+    document.querySelectorAll('[data-spend]').forEach(e => { e.textContent = 'OpenAI, estimated: this game ' + m(s.game.usd) + ' (pictures ' + m(s.game.pictures) + ', voice ' + m(s.game.voice) + ') · this month ' + m(s.month.usd) + ', ' + s.month.n_pictures + ' picture(s)' + odd; });
+  }
+  function fill(g) {
+    G = g; paintSpend();
+    form = { name: g.name, campaign: g.campaign, campaign_mode: g.campaign_mode || 'continue', players: g.players || [], new_name: g.new_name, new_idea: g.new_idea, tone: g.tone, rating: g.rating, difficulty: g.difficulty, permissiveness: g.permissiveness,
+      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', hear_engine: g.hear_engine || 'device' };
+    showModule(g.module);
+    $('f-name').value = g.name || ''; $('f-newname').value = g.new_name || ''; $('f-idea').value = g.new_idea || '';
+    if (!(g.campaigns || []).length) form.campaign_mode = 'new';
+    const cs = $('f-camp'); cs.innerHTML = '';
+    (g.campaigns || []).forEach(c => cs.add(new Option(c.title.toLowerCase() === c.id.toLowerCase() ? c.title : c.title + ' (' + c.id + ')', c.id)));
+    if (!form.campaign && g.campaigns && g.campaigns[0]) form.campaign = g.campaigns[0].id;
+    cs.value = form.campaign || '';
+    if (!form.heroes.length) form.heroes = heroesFor(form.campaign).slice();
+    fillVoices();
+    $('f-cap').value = g.spend_cap === undefined ? 10 : g.spend_cap;
+    $('f-imodel').value = g.image_model || 'chatgpt-image-latest';
+    $('f-style').value = g.image_style || ''; paintStyle();
+    $('keystate').textContent = g.openai_key ? 'Key saved (' + g.openai_key.replace('set, ', '') + '). Type a new one to replace it, or save an empty box to remove it.' : 'Used for pictures and the OpenAI voice. Stored only on this computer.';
+    paint();
+  }
+
+  async function load(first) {
+    G = await T.get('/game?admin=1');
+    if (first) { fill(G); show(/view=pics/.test(location.search) ? 'pics' : (G.status === 'live' || G.status === 'ending') && !/view=setup/.test(location.search) ? 'lobby' : 'setup'); }
+    if (!first && G.status === 'ended' && !$('lobby').hidden) { toast('The game has ended. See you next time!'); show('setup'); }
+    renderLobby();
+  }
+  async function save(quiet) {
+    const j = await T.post('/game/save', collect());
+    if (!quiet) $('savenote').textContent = j.ok ? 'Saved ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Could not save';
+    return j;
+  }
+  $('b-save').onclick = () => save(false);
+  $('b-start').onclick = async () => {
+    const f = collect();
+    if (f.campaign_mode === 'new') {
+      if ($('f-player').value.trim()) { addPlayer(); f.players = form.players; }
+      if (!f.new_name) { toast('Give the new campaign a name.'); $('f-newname').focus(); return; }
+      if (!(f.players || []).length) { toast('Add at least one player.'); $('f-player').focus(); return; }
+    } else if (!(f.heroes || []).length) { toast('Pick at least one hero.'); return; }
+    if (f.campaign_mode === 'new' && G.status === 'live' && G.campaign_mode !== 'new' && !confirm('This clears the story and party on the TV and iPads to make room for the new campaign. Your saved campaigns are not touched. Go ahead?')) return;
+    const j = await T.post('/game/start', f);
+    if (!j.ok) { toast(j.error || ('Could not start (' + j._status + ')')); return; }
+    await load(false); show('lobby');
+  };
+  $('f-sample').onclick = async () => { await save(true); T.post('/game/tv', { cmd: 'test_sound' }); toast(G.tv_online ? 'Playing on the TV' : 'No TV has joined yet'); };
+  $('f-keysave').onclick = async () => {
+    const j = await T.post('/game/apikey', { openai_api_key: $('f-key').value.trim() });
+    if (!j.ok) { toast(j.error || 'Could not save the key'); return; }
+    $('f-key').value = ''; G.openai_key = j.openai_key; fillVoices();
+    $('keystate').textContent = j.openai_key ? 'Key saved (' + j.openai_key.replace('set, ', '') + ').' : 'Key removed.';
+  };
+
+  // lobby
+  function renderLobby() {
+    if (G.status === 'ending') {
+      $('l-title').textContent = 'Saving tonight\'s game…';
+      $('l-lead').textContent = 'The DM is wrapping up on the TV and writing its notes. The game ends by itself when it\'s done.';
+      $('b-end').disabled = true; $('b-begin').disabled = true; $('b-edit').disabled = true;
+      $('lobbynote').textContent = 'Saving…';
+      renderHost();
+      return;
+    }
+    if (G.status !== 'live') return;
+    $('l-lead').textContent = 'Put the code on the TV. Each iPad goes to the address, types the code and picks a hero.';
+    $('b-end').disabled = false; $('b-edit').disabled = false;
+    $('l-title').textContent = (G.name || 'Game') + ' is live';
+    $('l-addr').textContent = G.join_host || location.host;
+    $('l-code').textContent = G.code || '----';
+    const devs = (G.devices || []);
+    $('l-devs').innerHTML = devs.length ? devs.map(d => {
+      const who = d.seat === 'tv' ? 'TV screen' : (d.heroes || []).join(' + ');
+      const meta = (d.online ? 'connected' : 'last seen ' + Math.round(d.ago / 60) + ' min ago') + ' · ' + d.ip + (d.seat === 'tv' ? (d.voice ? ' · sound on' : ' · sound not turned on yet') : '');
+      const btns = (d.seat === 'tv' ? '<button type="button" class="btn small" data-act="test">Test sound</button>' : '') +
+        '<button type="button" class="btn small danger" data-act="kick" data-id="' + T.esc(d.id) + '">Remove</button>';
+      return '<div class="dev"><span class="dot' + (d.online ? ' on' : '') + '"></span><span><span class="who">' + T.esc(who) + '</span><br><span class="meta">' + T.esc(meta) + '</span></span><span class="sp">' + btns + '</span></div>';
+    }).join('') : '<p class="missing">Nobody yet.</p>';
+    const seated = (G.seated || []).map(s => s.toLowerCase());
+    const missing = (G.seats || G.heroes || []).filter(h => !seated.includes(h.toLowerCase()));
+    $('l-missing').innerHTML = (G.tv_online ? '' : '<p class="missing">Waiting for the TV…</p>') + missing.map(h => '<p class="missing">Waiting for ' + T.esc(h) + '…</p>').join('');
+    renderHost();
+    renderGuidance();
+    paintSpend();
+    $('notices').innerHTML = (G.notices || []).slice(-3).reverse().map(n => '<div class="warnbox" style="margin:0 0 10px;grid-column:auto"><b>Heads up:</b> ' + T.esc(n.text) + ' <span style="color:var(--mute)">(' + new Date(n.at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ')</span></div>').join('');
+    $('b-begin').textContent = G.begun ? 'Story has begun' : 'Begin the story';
+    $('b-begin').disabled = !!G.begun;
+    $('lobbynote').textContent = G.begun ? 'Players can keep joining with the same code.' : (missing.length ? 'You can begin before everyone joins.' : 'Everyone is here.');
+    $('l-sum').innerHTML = [['Campaign', G.campaign], ['Heroes', (G.heroes || []).join(', ')], ['Tone', LABEL.tone[G.tone]], ['Rating', LABEL.rating[G.rating]],
+      ['Difficulty', LABEL.difficulty[G.difficulty]], ['Wild ideas', LABEL.permissiveness[G.permissiveness]], ['Dice', LABEL.dice[G.dice]],
+      ['Narrator', (G.voice || 'default') + (G.narrate_tv ? ', reads aloud on the TV' : ', silent')]]
+      .map(([k, v]) => '<span>' + k + '</span><span>' + T.esc(v || '—') + '</span>').join('');
+    if (G.campaign_mode === 'new') $('l-sum').innerHTML = '<span>New campaign</span><span>' + T.esc(G.new_name || G.campaign) + '</span>' + (G.module ? '<span>Module</span><span>' + T.esc(G.module.name) + ' (the DM reads it first, which takes a few minutes)</span>' : '') + '<span>' + (G.module ? 'Extra wishes' : 'The idea') + '</span><span>' + T.esc(G.new_idea || (G.module ? 'none' : 'the players decide')) + '</span><span>Players</span><span>' + T.esc((G.players || []).join(', ')) + '</span>' + $('l-sum').innerHTML.replace(/<span>Campaign<\/span><span>[^<]*<\/span><span>Heroes<\/span><span>[^<]*<\/span>/, '');
+  }
+  function renderHost(h) {
+    h = h || G.host || { state: 'off' };
+    const words = { off: G.auto_host === false ? 'Off: you run the DM yourself in Claude Code' : 'Off', waiting: 'Ready', thinking: 'Thinking…', error: 'Needs attention' };
+    const colors = { off: 'var(--faint)', waiting: 'var(--green)', thinking: 'var(--gold)', error: 'var(--red)' };
+    $('dmstate').textContent = words[h.state] || h.state;
+    $('dmdot').style.background = colors[h.state] || 'var(--faint)';
+    $('dmdetail').textContent = (h.detail || '') + (h.turns ? ' · ' + h.turns + ' turns so far' : '') + (h.available === false ? ' Claude Code was not found on this computer.' : '');
+    $('dm-stop').hidden = h.state === 'off';
+    $('dm-speed').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (G.dm_effort || 'low')));
+    $('dm-restart').textContent = h.state === 'off' ? 'Start DM' : 'Restart DM';
+  }
+  // ── guide the DM ──
+  let gWhen = 'next';
+  $('g-when').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; gWhen = b.dataset.v; $('g-when').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
+  $('g-ideas').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const t = $('g-text'); t.value = (t.value.trim() ? t.value.trim() + ' ' : '') + b.dataset.t; t.focus(); };
+  $('g-send').onclick = async () => {
+    const text = $('g-text').value.trim(); if (!text) { $('g-text').focus(); return; }
+    $('g-send').disabled = true;
+    const j = await T.post('/game/guide', { text, when: gWhen, standing: $('g-standing').checked });
+    $('g-send').disabled = false;
+    if (!j.ok) { toast(j.error || 'Could not send'); return; }
+    $('g-text').value = ''; $('g-standing').checked = false;
+    toast(j.guidance.status === 'delivered' ? 'Sent. The DM is on it.' : (G.begun ? 'Saved. It goes with the players\' next move.' : 'Saved. It goes with Begin the story.'));
+    load(false);
+  };
+  function renderGuidance() {
+    const list = (G.guidance || []).slice().reverse();
+    const word = { waiting: 'Waiting for the next move', delivered: 'Sent to the DM', cancelled: 'Cancelled' };
+    $('g-log').innerHTML = list.length ? '<div style="font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-bottom:6px">Sent so far</div>' + list.map(g =>
+      '<div class="dev"><span class="dot' + (g.status === 'delivered' ? ' on' : '') + '"></span><span style="flex:1"><span>' + T.esc(g.text) + '</span><br><span class="meta">' +
+      (word[g.status] || g.status) + (g.standing ? ' · standing rule' : '') + ' · ' + new Date(g.at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '</span></span>' +
+      (g.status === 'waiting' ? '<span class="sp"><button type="button" class="btn small danger" data-cancel="' + T.esc(g.id) + '">Cancel</button></span>' : '') + '</div>').join('') : '';
+  }
+  $('g-log').onclick = async (e) => { const b = e.target.closest('[data-cancel]'); if (!b) return; await T.post('/game/guide/cancel', { id: b.dataset.cancel }); load(false); };
+  $('dm-speed').onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const j = await T.post('/game/save', { dm_effort: b.dataset.v });
+    if (j.ok) { G.dm_effort = b.dataset.v; form.dm_effort = b.dataset.v; renderHost(); toast('DM speed: ' + b.textContent + ', from the next turn'); }
+  };
+  $('dm-restart').onclick = async () => { const j = await T.post('/game/host', { action: 'restart' }); if (!j.ok) toast(j.error || 'Could not start the DM'); G.auto_host = true; renderHost(j.host); };
+  $('dm-stop').onclick = async () => { if (!confirm('Stop the DM? Moves will wait until you start it again.')) return; const j = await T.post('/game/host', { action: 'stop' }); G.auto_host = false; renderHost(j.host); };
+  $('l-devs').onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.act === 'test') { T.post('/game/tv', { cmd: 'test_sound' }); toast('Playing a chime on the TV'); }
+    if (b.dataset.act === 'kick') { await T.post('/game/kick', { device: b.dataset.id }); load(false); }
+  };
+  $('l-show').onclick = () => { T.post('/game/tv', { cmd: 'show_code' }); toast('Code is on the TV for a minute'); };
+  $('l-newcode').onclick = async () => { if (!confirm('Make a new code? Devices already joined stay joined.')) return; await T.post('/game/newcode'); load(false); };
+  $('b-edit').onclick = () => { fill(G); show('setup'); };
+  $('b-end').onclick = () => {
+    const canSave = G.host && (G.host.state === 'waiting' || G.host.state === 'thinking') && G.begun;
+    $('end-save').hidden = !canSave;
+    $('endtitle').textContent = canSave ? 'Save tonight\'s game first?' : 'End the session?';
+    $('endtext').textContent = canSave ? 'The DM wraps up the scene on the TV, writes the session log and campaign notes, and then the game ends by itself. It usually takes a minute or two.'
+      : 'The code stops working and the DM stops. (Saving needs the DM running and the story begun.)';
+    $('end-nosave').textContent = canSave ? 'End without saving' : 'End session';
+    $('enddlg').showModal();
+  };
+  $('end-cancel').onclick = () => $('enddlg').close();
+  $('end-nosave').onclick = async () => { $('enddlg').close(); await T.post('/game/end', { save: false }); await load(false); show('setup'); };
+  $('end-save').onclick = async () => {
+    $('enddlg').close();
+    const j = await T.post('/game/end', { save: true });
+    if (j.saving) { toast('Saving. The game ends by itself when the DM is done.'); await load(false); }
+    else { toast('Ended (nothing to save).'); await load(false); show('setup'); }
+  };
+  $('b-begin').onclick = async () => { T.post('/game/tv', { cmd: 'hide_code' }); await T.post('/game/begin'); load(false); toast('Told the DM to begin'); };
+
+  load(true);
+  setInterval(() => { if (!$('lobby').hidden) load(false); }, 4000);
+  // (pictures view refreshes when opened)
+  T.stream('', p => {
+    if (p.table && !$('lobby').hidden) load(false);
+    if (p.table_notice) { toast(p.table_notice.text); load(false); }
+    if (p.table_host) { G.host = p.table_host; if (!$('lobby').hidden) renderHost(p.table_host); }
+  });
+})();
+</script>
+</body>
+</html>

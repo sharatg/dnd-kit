@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="dnd-token" content="{{ lan_token }}">
+<title>Battle Map</title>
+<style>
+  :root { --gold:#e2b955; --ink:#f1dfae; --bg:#14100b; --pc:#2fa84f; --enemy:#c43a2f; --ally:#3a7bd5; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font-family: Georgia, "Times New Roman", serif; overflow:hidden; -webkit-user-select:none; user-select:none; }
+  #wrap { position:absolute; inset:0; display:flex; flex-direction:column; }
+  #bar { flex:0 0 auto; display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+    padding:8px 12px; background:#2a1f12; border-bottom:2px solid #5a4424; font-size:20px; }
+  #title { font-weight:bold; color:var(--gold); }
+  #turn { flex:1 1 auto; }
+  #turn b { color:#fff; }
+  .btn { font:inherit; font-size:18px; padding:8px 14px; border-radius:10px; border:2px solid #8a6a32;
+    background:#3b2c18; color:var(--ink); cursor:pointer; }
+  .btn:active { background:#5a4424; }
+  #board { flex:1 1 auto; position:relative; min-height:0; }
+  svg { width:100%; height:100%; display:block; touch-action:manipulation; }
+  #toast { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); max-width:90%;
+    background:rgba(20,14,8,.92); border:2px solid var(--gold); border-radius:12px; padding:10px 16px;
+    font-size:20px; text-align:center; opacity:0; transition:opacity .25s; pointer-events:none; }
+  #toast.on { opacity:1; }
+  #empty[hidden] { display:none; }
+  #empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-size:24px; color:#a8926a; text-align:center; padding:20px; }
+  .turnring { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:.35 } }
+  body.tv #bar { font-size:26px; }
+  body.tv .btn { display:none; }
+  #log { font-size:15px; color:#bfa878; padding:0 12px 6px; background:#2a1f12; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="bar">
+    <span id="title">Battle Map</span>
+    <span id="turn"></span>
+    <button class="btn" id="undo" hidden>↩ Undo move</button>
+    <button class="btn" id="back" hidden>✕ Back</button>
+  </div>
+  <div id="log"></div>
+  <div id="board">
+    <svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="empty" hidden>No battle map right now.</div>
+    <div id="toast"></div>
+  </div>
+</div>
+<script>
+(function () {
+  const SP = new URLSearchParams(location.search);
+  const EMBED = SP.get('embed') || '';            // 'tv' (look only) | 'pad' | ''
+  const CHAR = (SP.get('char') || SP.get('character') || '').trim();
+  const TOKEN = (document.querySelector('meta[name="dnd-token"]') || {}).content || localStorage.getItem('dnd_table_token') || '';
+  const VIEW_ONLY = EMBED === 'tv';
+  const C = 100, M = 46;                          // cell size, margin for coordinates
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.getElementById('svg');
+  if (VIEW_ONLY) document.body.classList.add('tv');
+  if (EMBED === 'pad') document.getElementById('back').hidden = false;
+
+  let S = null, sel = null, reach = null, busy = false, lastMyTurn = false;
+
+  function el(tag, attrs, parent) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function cellName(x, y) { return String.fromCharCode(65 + x) + (y + 1); }
+  function toast(msg, ms) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms || 2600);
+  }
+  function post(url, body) {
+    const h = { 'Content-Type': 'application/json' };
+    if (TOKEN) h['X-DND-Token'] = TOKEN;
+    return fetch(url, { method: 'POST', headers: h, body: JSON.stringify(body) })
+      .then(r => r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status })));
+  }
+  function terrainAt(m, x, y) {
+    const row = m.grid[y] || '';
+    const ch = x < row.length ? row[x] : '.';
+    return m.legend[ch] || 'grass';
+  }
+  const lc = s => (s || '').toLowerCase();
+  function myTokens() {
+    if (!S) return [];
+    return S.tokens.filter(t => t.kind === 'pc' && (!CHAR || lc(t.name) === lc(CHAR)));
+  }
+  function canControl(t) {
+    if (VIEW_ONLY || !t || t.kind !== 'pc' || t.down) return false;
+    if (CHAR && lc(t.name) !== lc(CHAR)) return false;
+    if (S.turn && lc(S.turn) !== lc(t.name)) return false;
+    return true;
+  }
+
+  function tellParent() {
+    if (window.parent === window) return;
+    const mine = myTokens();
+    const myTurn = !!(S && S.active && S.turn && mine.some(t => lc(t.name) === lc(S.turn)));
+    window.parent.postMessage({ dndMap: { active: !!(S && S.active), myTurn, turn: S && S.turn } }, '*');
+    lastMyTurn = myTurn;
+  }
+
+  // ── drawing ─────────────────────────────────────────────────────────────
+  function defs(m) {
+    const d = el('defs', {}, svg);
+    const p = (id, w, h, draw) => { const pt = el('pattern', { id, width: w, height: h, patternUnits: 'userSpaceOnUse' }, d); draw(pt); };
+    p('pt-roof', 50, 25, g => { el('rect', { width: 50, height: 25, fill: m.terrain.roof }, g);
+      el('path', { d: 'M0 24 H50 M25 0 V12 M0 12 H50', stroke: '#4d2219', 'stroke-width': 3, fill: 'none' }, g); });
+    p('pt-water', 60, 30, g => { el('rect', { width: 60, height: 30, fill: m.terrain.water }, g);
+      el('path', { d: 'M0 18 q15 -10 30 0 t30 0', stroke: '#8fc3e6', 'stroke-width': 3, fill: 'none', opacity: .6 }, g); });
+    p('pt-wood', 100, 25, g => { el('rect', { width: 100, height: 25, fill: m.terrain.wood }, g);
+      el('path', { d: 'M0 24 H100', stroke: '#6b4524', 'stroke-width': 3 }, g); });
+    p('pt-wall', 40, 40, g => { el('rect', { width: 40, height: 40, fill: m.terrain.wall }, g);
+      el('path', { d: 'M0 20 H40 M20 0 V20 M0 40 H40 M10 20 V40', stroke: '#4a4038', 'stroke-width': 3 }, g); });
+    p('pt-bush', 50, 50, g => { el('rect', { width: 50, height: 50, fill: m.terrain.grass }, g);
+      el('circle', { cx: 25, cy: 25, r: 20, fill: m.terrain.bush }, g); });
+    p('pt-mud', 40, 40, g => { el('rect', { width: 40, height: 40, fill: m.terrain.mud }, g);
+      el('circle', { cx: 12, cy: 14, r: 5, fill: '#4a3a22' }, g); el('circle', { cx: 30, cy: 30, r: 4, fill: '#4a3a22' }, g); });
+  }
+  const FILL = { roof: 'url(#pt-roof)', water: 'url(#pt-water)', wood: 'url(#pt-wood)', wall: 'url(#pt-wall)',
+                 bush: 'url(#pt-bush)', mud: 'url(#pt-mud)' };
+
+  function render() {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    const empty = document.getElementById('empty');
+    if (!S || !S.map) { empty.hidden = false; document.getElementById('turn').textContent = ''; return; }
+    empty.hidden = true;
+    const m = S.map, W = m.cols * C, H = m.rows * C;
+    svg.setAttribute('viewBox', `${-M} ${-M} ${W + 2 * M} ${H + 2 * M}`);
+    defs(m);
+    document.getElementById('title').textContent = m.title || 'Battle Map';
+
+    const board = el('g', {}, svg);
+    if (m.image) {
+      el('image', { href: '/map/img/' + encodeURIComponent(m.image), x: 0, y: 0, width: W, height: H,
+                    preserveAspectRatio: 'none' }, board);
+    }
+    for (let y = 0; y < m.rows; y++) for (let x = 0; x < m.cols; x++) {
+      const tr = terrainAt(m, x, y);
+      if (m.image && m.costs[tr] !== null) continue;      // on a picture map only shade blocked squares
+      if (tr === 'tree') {
+        el('rect', { x: x * C, y: y * C, width: C, height: C, fill: m.terrain.grass }, board);
+        el('circle', { cx: x * C + 50, cy: y * C + 50, r: 48, fill: '#1f3d1a' }, board);
+        el('circle', { cx: x * C + 42, cy: y * C + 42, r: 28, fill: '#2f5f27' }, board);
+        continue;
+      }
+      el('rect', { x: x * C, y: y * C, width: C, height: C,
+                   fill: FILL[tr] || m.terrain[tr] || '#4f7a3a', opacity: m.image ? .55 : 1 }, board);
+    }
+    // grid + coordinates
+    const grid = el('g', { stroke: 'rgba(0,0,0,.35)', 'stroke-width': 2 }, svg);
+    for (let x = 0; x <= m.cols; x++) el('line', { x1: x * C, y1: 0, x2: x * C, y2: H }, grid);
+    for (let y = 0; y <= m.rows; y++) el('line', { x1: 0, y1: y * C, x2: W, y2: y * C }, grid);
+    const lab = el('g', { fill: '#bfa878', 'font-size': 30, 'text-anchor': 'middle', 'font-family': 'Georgia, serif' }, svg);
+    for (let x = 0; x < m.cols; x++) {
+      el('text', { x: x * C + 50, y: -12 }, lab).textContent = String.fromCharCode(65 + x);
+      el('text', { x: x * C + 50, y: H + 36 }, lab).textContent = String.fromCharCode(65 + x);
+    }
+    for (let y = 0; y < m.rows; y++) {
+      el('text', { x: -23, y: y * C + 60 }, lab).textContent = y + 1;
+      el('text', { x: W + 23, y: y * C + 60 }, lab).textContent = y + 1;
+    }
+    // place labels ("Pond", "Veranda")
+    for (const L of (m.labels || [])) {
+      const mm = /^([A-Za-z])(\d+)$/.exec(L.cell || ''); if (!mm) continue;
+      const x = mm[1].toUpperCase().charCodeAt(0) - 65, y = +mm[2] - 1;
+      const t = el('text', { x: x * C + 50, y: y * C + 58, fill: '#fff8e0', 'font-size': 26, 'text-anchor': 'middle',
+        'font-style': 'italic', stroke: '#000', 'stroke-width': 5, 'paint-order': 'stroke', 'font-family': 'Georgia, serif' }, svg);
+      t.textContent = L.text;
+    }
+    // reachable squares
+    if (reach && sel) {
+      const g = el('g', {}, svg);
+      for (const [x, y, c] of reach.cells) {
+        if (x === sel.x && y === sel.y) continue;
+        el('rect', { x: x * C + 4, y: y * C + 4, width: C - 8, height: C - 8, rx: 12,
+          fill: 'rgba(80,230,110,.33)', stroke: '#6dff8f', 'stroke-width': 4 }, g);
+        const t = el('text', { x: x * C + 50, y: y * C + 92, 'font-size': 20, fill: '#eaffef', 'text-anchor': 'middle',
+          stroke: '#000', 'stroke-width': 4, 'paint-order': 'stroke' }, g);
+        t.textContent = c + ' ft';
+      }
+    }
+    // tokens
+    for (const t of S.tokens) {
+      const cx = t.x * C + 50, cy = t.y * C + 50;
+      const g = el('g', {}, svg);
+      const isTurn = S.turn && lc(S.turn) === lc(t.name);
+      if (isTurn) el('circle', { cx, cy, r: 48, fill: 'none', stroke: '#ffd75e', 'stroke-width': 8, class: 'turnring' }, g);
+      if (sel && sel.id === t.id) el('circle', { cx, cy, r: 48, fill: 'none', stroke: '#fff', 'stroke-width': 6 }, g);
+      const fill = t.down ? '#666' : (t.kind === 'pc' ? 'var(--pc)' : t.kind === 'ally' ? 'var(--ally)' : 'var(--enemy)');
+      el('circle', { cx, cy, r: 38, fill, stroke: t.kind === 'pc' ? '#d9ffd9' : '#1a0d0a', 'stroke-width': 5 }, g);
+      const lbl = el('text', { x: cx, y: cy + 12, 'font-size': (t.label || '').length > 2 ? 28 : 34, 'font-weight': 'bold',
+        fill: '#fff', 'text-anchor': 'middle', 'font-family': 'Arial, sans-serif', stroke: 'rgba(0,0,0,.5)', 'stroke-width': 2 }, g);
+      lbl.textContent = t.label;
+      if (t.down) el('path', { d: `M${cx-24} ${cy-24} L${cx+24} ${cy+24} M${cx+24} ${cy-24} L${cx-24} ${cy+24}`,
+                               stroke: '#200', 'stroke-width': 7 }, g);
+      if (t.kind === 'pc') {
+        const nm = el('text', { x: cx, y: cy + 62, 'font-size': 22, 'font-weight': 'bold', fill: '#eaffea', 'text-anchor': 'middle',
+          stroke: '#000', 'stroke-width': 5, 'paint-order': 'stroke', 'font-family': 'Arial, sans-serif' }, g);
+        nm.textContent = t.name.split(' ').slice(-1)[0];
+      }
+    }
+    // status line
+    const turnEl = document.getElementById('turn');
+    const cur = S.turn ? S.tokens.find(t => lc(t.name) === lc(S.turn)) : null;
+    let txt = '';
+    if (S.round) txt += `Round ${S.round} · `;
+    if (S.turn) {
+      txt += `<b>${esc(S.turn)}</b>'s turn`;
+      if (cur) txt += ` · ${cur.left} ft left`;
+    } else {
+      txt += 'No fight order yet';
+    }
+    if (!VIEW_ONLY) {
+      const mine = myTokens();
+      if (S.turn && mine.length && !mine.some(t => lc(t.name) === lc(S.turn))) txt += ' — wait for your turn';
+      else if (sel) txt += ` — tap a green square to move ${esc(sel.name.split(' ')[0])}`;
+      else if (mine.some(canControl)) txt += ' — tap your hero';
+    }
+    turnEl.innerHTML = txt;
+    document.getElementById('undo').hidden = !(sel && canControl(sel));
+    document.getElementById('log').textContent = (S.log || []).slice(-3).join('   ·   ');
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+  // ── interaction ─────────────────────────────────────────────────────────
+  function selectToken(t) {
+    sel = t; reach = null; render();
+    if (!t) return;
+    fetch('/map/reach?token=' + encodeURIComponent(t.id)).then(r => r.json()).then(j => {
+      if (sel && sel.id === t.id && j.ok) { reach = j; render(); if (j.left === 0) toast('No movement left this turn.'); }
+    }).catch(() => {});
+  }
+  function cellFromEvent(ev) {
+    const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    return [Math.floor(p.x / C), Math.floor(p.y / C)];
+  }
+  svg.addEventListener('click', ev => {
+    if (VIEW_ONLY || !S || !S.map || busy) return;
+    const [x, y] = cellFromEvent(ev);
+    const hit = S.tokens.find(t => t.x === x && t.y === y);
+    if (hit) {
+      if (hit.kind !== 'pc') { toast(`${hit.name} — only the DM moves them.`); return; }
+      if (CHAR && lc(hit.name) !== lc(CHAR)) { toast(`That's ${hit.name}. This tablet plays ${CHAR}.`); return; }
+      if (hit.down) { toast(`${hit.name} is down!`); return; }
+      if (S.turn && lc(S.turn) !== lc(hit.name)) { toast(`It's ${S.turn}'s turn. Wait for ${hit.name.split(' ')[0]}'s turn.`); return; }
+      selectToken(sel && sel.id === hit.id ? null : hit);
+      return;
+    }
+    if (!sel) {
+      const mine = myTokens().filter(canControl);
+      if (mine.length === 1) { selectToken(mine[0]); toast('Now tap a green square.'); }
+      else toast(S.turn ? `It's ${S.turn}'s turn.` : 'Tap your hero first.');
+      return;
+    }
+    // Always ask the server: it gives the real reason ("too far", "blocked").
+    busy = true;
+    post('/map/move', { token: sel.id, x, y, character: CHAR }).then(j => {
+      busy = false;
+      if (!j.ok) { toast(j.error || 'Can\'t move there.'); return; }
+      toast(j.msg.replace(/^.*?(\(.*\))$/, 'Moved! $1'));
+      const id = sel.id; sel = null; reach = null;
+      // keep the hero selected so they can keep moving with what's left
+      setTimeout(() => { const nt = S.tokens.find(o => o.id === id); if (nt && canControl(nt) && !sel) selectToken(nt); }, 250);
+    }).catch(() => { busy = false; toast('Lost connection to the table.'); });
+  });
+  document.getElementById('undo').onclick = () => {
+    if (!sel) return;
+    post('/map/undo', { token: sel.id, character: CHAR }).then(j => {
+      toast(j.ok ? j.msg : (j.error || 'Can\'t undo.'));
+      const id = sel && sel.id;
+      setTimeout(() => { const nt = S.tokens.find(o => o.id === id); if (nt) selectToken(nt); }, 250);
+    });
+  };
+  document.getElementById('back').onclick = () => window.parent.postMessage({ dndMapClose: true }, '*');
+
+  // ── live updates ────────────────────────────────────────────────────────
+  function apply(snap) {
+    S = snap;
+    if (sel) {
+      const nt = S.tokens.find(o => o.id === sel.id);
+      if (!nt || !canControl(nt)) { sel = null; reach = null; }
+      else if (nt.x !== sel.x || nt.y !== sel.y || nt.left !== sel.left) { selectToken(nt); }
+      else sel = nt;
+    }
+    // On my turn, pick my hero automatically.
+    if (!VIEW_ONLY && !sel && S.turn) {
+      const mine = myTokens().filter(canControl);
+      if (mine.length === 1) { selectToken(mine[0]); tellParent(); return; }
+    }
+    render(); tellParent();
+  }
+  function connect() {
+    if (!window.EventSource) { poll(); return; }
+    const es = new EventSource('/map/stream');
+    es.onmessage = e => { try { apply(JSON.parse(e.data)); } catch (_) {} };
+    es.onerror = () => { es.close(); setTimeout(connect, 3000); };
+  }
+  function poll() { fetch('/map/state').then(r => r.json()).then(apply).finally(() => setTimeout(poll, 2000)); }
+  window.addEventListener('resize', render);
+  connect();
+})();
+</script>
+</body>
+</html>

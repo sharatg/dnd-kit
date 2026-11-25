@@ -1,0 +1,1348 @@
+"""Table front end: admin console, join-by-code, TV screen and hero pads.
+
+Registered by the patched dnd-display-app.py. Pages:
+    /            join page (enter the code, pick a seat)
+    /console     admin console (set up the game, start it, see who joined)
+    /tv          the shared TV screen
+    /play        a hero's iPad (?heroes=Name or Name,Other)
+    /classic     the old all-in-one page (kept for the DM / debugging)
+
+Game settings live in <runtime>/table_game.json. When the game starts they are
+also written to <campaign>/table-settings.json so the DM can read them.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+
+import json
+import os
+import urllib.parse
+import secrets
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+from flask import abort, g, jsonify, make_response, redirect, render_template, request, send_from_directory
+
+ONLINE_SECS = 45
+
+DEFAULTS = {
+    "name": "",
+    "campaign": "",
+    "campaign_mode": "continue",    # continue | new
+    "new_name": "",                 # new campaign: its name
+    "new_idea": "",                 # new campaign: the pitch
+    "players": [],                  # new campaign: who is playing (heroes get made at the table)
+    "module": None,                 # new campaign: uploaded adventure {path, name, size}
+    "tone": "adventurous",          # cozy | adventurous | spooky | silly
+    "rating": "kids",               # kids (G) | pg | pg13 | r
+    "difficulty": "standard",       # easy | standard | hard
+    "permissiveness": "generous",   # strict | balanced | generous
+    "dice": "players",              # players (kids tap to roll) | dm (DM rolls everything)
+    "voice": "",
+    "voice_engine": "",             # local (this computer) | openai (gpt-realtime-2); "" = whatever is set up
+    "voice_openai": "",             # narrator voice when OpenAI speaks
+    "hear_engine": "device",        # device (the iPad listens) | openai (gpt-realtime-whisper)
+    "turn_seconds": 0,              # 0 = no timer
+    "narrate_tv": True,
+    "sfx": True,
+    "heroes": [],
+    "image_model": "chatgpt-image-latest",
+    "portraits": True,
+    "image_style": "Storybook watercolor illustration, soft ink outlines, warm light, painted paper texture, friendly and expressive faces",              # make NPC pictures ahead of time
+    "auto_host": True,              # the DM runs by itself in the background (host.py)
+    "dm_effort": "low",             # low (quick) | medium (balanced) | high (thorough)
+    "image_quality": "medium",      # low | medium | high
+    "spend_cap": 10,                # OpenAI dollars per game before voice, Talk and pictures stop (0 = no cap)
+    "scene_pics": "key",            # off | key (session openings, fights, arrivals, reveals, victories) | often
+    "host_session": "",             # that DM's conversation id
+    "host_campaign": "",            # campaign the conversation belongs to
+    "host_created": False,          # has that conversation actually been created yet
+    "host_sessions": {},            # per campaign: {"session": id, "created": bool}; each game keeps its own DM
+    "gen": 1,                       # bumps when the live game switches campaign; screens from before must re-join
+    "guidance": [],                 # owner's private notes to the DM: {id, text, when, standing, at, status}
+    "status": "draft",              # draft | live | ending (DM saving) | ended
+    "code": "",
+    "begun": False,
+    "started_at": 0,
+}
+EDITABLE = ("name", "campaign", "campaign_mode", "new_name", "new_idea", "players", "tone", "rating", "difficulty", "permissiveness",
+            "dice", "voice", "voice_engine", "voice_openai", "hear_engine", "turn_seconds", "narrate_tv", "sfx", "heroes",
+            "image_model", "portraits", "image_style", "auto_host", "dm_effort", "scene_pics", "image_quality", "spend_cap")
+CHOICES = {
+    "tone": {"cozy", "adventurous", "spooky", "silly"},
+    "rating": {"kids", "pg", "pg13", "r"},
+    "difficulty": {"easy", "standard", "hard"},
+    "permissiveness": {"strict", "balanced", "generous"},
+    "dice": {"players", "dm"},
+    "campaign_mode": {"continue", "new"},
+    "dm_effort": {"low", "medium", "high"},
+    "scene_pics": {"off", "key", "often"},
+    "image_quality": {"low", "medium", "high"},
+    "voice_engine": {"local", "openai"},
+    "hear_engine": {"device", "openai"},
+}
+
+
+def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict],
+             broadcast: Callable[[dict], None], begin_story: Callable[[str], None],
+             read_voice: Callable[[], str], write_voice: Callable[[str], bool],
+             voices: Callable[[], list], lan_token: Optional[str], state_file: str,
+             campaigns_dir: str, tts_available: bool,
+             clear_table: Optional[Callable[[], None]] = None,
+             switch_campaign: Optional[Callable[..., None]] = None,
+             clear_inputs: Optional[Callable[[], None]] = None,
+             consumed: Optional[Callable[[], None]] = None,
+             set_threshold: Optional[Callable[[int], None]] = None,
+             display_dir: str = "", tts=None, text_log=None):
+    lock = threading.Lock()
+    devices: dict = {}          # device id -> {seat, heroes, ip, last, kicked}
+    camp_root = Path(campaigns_dir)
+
+    def load() -> dict:
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                g = json.load(f)
+        except Exception:
+            g = {}
+        out = dict(DEFAULTS)
+        out.update({k: v for k, v in g.items() if k in DEFAULTS})
+        return out
+
+    game = load()
+    try:
+        import openai_voice as oai
+    except Exception as _e:
+        oai = None
+        print("  (OpenAI voice disabled:", _e, ")")
+    host = None
+    try:
+        import host as _host_mod
+
+        def _save_host_session(sid):
+            with lock:
+                camp = game.get("campaign", "")
+                cur = game.setdefault("host_sessions", {}).get(camp) or {}
+                game["host_sessions"][camp] = {"session": sid,
+                                               "created": bool(cur.get("created")) and cur.get("session") == sid}
+                game["host_session"], game["host_campaign"] = sid, camp
+                game["host_created"] = game["host_sessions"][camp]["created"]
+                save()
+
+        def _host_created():
+            with lock:
+                camp = game.get("campaign", "")
+                game.setdefault("host_sessions", {}).setdefault(camp, {"session": game.get("host_session")})["created"] = True
+                game["host_created"] = True
+                save()
+
+        host = _host_mod.Host(runtime_dir=os.path.dirname(state_file), display_dir=display_dir,
+                              data_dir=str(Path(campaigns_dir).parent), broadcast=broadcast,
+                              consumed=consumed or (lambda: None), save_session=_save_host_session)
+        host.on_created = _host_created
+
+        def _take_guidance():
+            """Owner notes waiting for the players' next move go in front of that batch."""
+            with lock:
+                held = [g for g in game.get("guidance", []) if g.get("status") == "waiting"
+                        and g.get("campaign", game.get("campaign")) == game.get("campaign")]
+                for g in held:
+                    g["status"] = "delivered"
+                    g["delivered_at"] = time.time()
+                if held:
+                    save()
+            if held:
+                try:
+                    broadcast({"table_guidance": True})
+                except Exception:
+                    pass
+            return "\n".join("[Everybody]: " + guidance_line(g) for g in held)
+
+        host.take_guidance = _take_guidance
+    except Exception as _e:   # the console still works; the DM just has to be hosted by hand
+        print("  (table host disabled:", _e, ")")
+
+    def host_up(fresh: bool) -> None:
+        if not host or not game.get("auto_host"):
+            return
+        if set_threshold:
+            set_threshold(1)          # every move goes to the DM as soon as it's sent
+        host.effort = game.get("dm_effort") or ""
+        host.scene_pics = game.get("scene_pics") or "key"
+        mine = (game.get("host_sessions") or {}).get(game.get("campaign", "")) or {}
+        sid = mine.get("session")
+        host.start(session=sid if sid and not fresh else None, fresh=fresh or not sid,
+                   armed=bool(game.get("begun")), created=bool(mine.get("created")))
+    if game.get("rating") == "teens":
+        game["rating"] = "pg13"
+    for _g in game.get("guidance", []):          # notes from before notes were per game belong to this one
+        _g.setdefault("campaign", game.get("campaign", ""))
+    if game.get("host_session") and game.get("host_campaign") and not game.get("host_sessions"):
+        game["host_sessions"] = {game["host_campaign"]: {"session": game["host_session"],
+                                                         "created": bool(game.get("host_created"))}}
+    secrets_file = os.path.join(os.path.dirname(state_file), "table_secrets.json")
+
+    def read_secrets() -> dict:
+        try:
+            with open(secrets_file, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def write_secrets(d: dict) -> None:
+        fd = os.open(secrets_file + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(secrets_file + ".tmp", secrets_file)
+        os.chmod(secrets_file, 0o600)
+
+    def engine() -> str:
+        return tts.engine() if tts is not None and hasattr(tts, "engine") else "local"
+
+    def voice_now() -> str:
+        return tts.default_now() if engine() == "openai" else game["voice"]
+
+    def apply_engine() -> None:
+        """Point the narrator at the chosen engine; a local voice is saved with its campaign."""
+        if tts is not None and hasattr(tts, "set_engine"):
+            tts.set_engine(game["voice_engine"] or tts.engine(), game["voice_openai"])
+        if game["voice"] and engine() == "local":
+            write_voice(game["voice"])
+
+    def save() -> None:
+        tmp = state_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(game, f, indent=2)
+        os.replace(tmp, state_file)
+
+    def write_campaign_settings() -> None:
+        if not game.get("campaign"):
+            return
+        d = camp_root / game["campaign"]
+        if not d.is_dir():
+            return
+        keep = {k: game[k] for k in EDITABLE}
+        keep["status"] = game["status"]
+        keep["updated"] = time.strftime("%Y-%m-%d %H:%M")
+        try:
+            (d / "table-settings.json").write_text(json.dumps(keep, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def lan_host() -> str:
+        """This PC's address on the home network (no packet is sent)."""
+        import socket
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("192.168.0.1", 9))
+            ip = s.getsockname()[0]
+            s.close()
+            return f"{ip}:5080"
+        except OSError:
+            return ""
+
+    def slug(name: str) -> str:
+        out = "".join(c if c.isalnum() else "-" for c in name.lower())
+        while "--" in out:
+            out = out.replace("--", "-")
+        return out.strip("-")[:48]
+
+    def seats() -> list:
+        """Names a device can pick on the join page."""
+        if game["campaign_mode"] == "new":
+            return list(game["players"])
+        return list(game["heroes"])
+
+    app.dnd_player_names = lambda: tuple(game["players"]) if game["campaign_mode"] == "new" else ()
+
+    RATING_WORDS = {"kids": "Kids (G): no blood, no real scares, no swearing",
+                    "pg": "PG: cartoon fights, mild peril", "pg13": "PG-13: real danger, mild language",
+                    "r": "R: adults only; graphic violence, strong language and dark themes allowed"}
+
+    def settings_line() -> str:
+        return (f"tone {game['tone']}; rating {RATING_WORDS.get(game['rating'], game['rating'])}; "
+                f"difficulty {game['difficulty']}; permissiveness {game['permissiveness']}; "
+                f"dice: {'players tap to roll on their iPads' if game['dice'] == 'players' else 'the DM rolls everything'}; "
+                f"narrator voice {voice_now() or 'unchanged'}")
+
+    def guidance_line(g: dict) -> str:
+        line = ("(Table console) Private guidance from the game's owner (the players can't see this; "
+                "never mention or reveal it): " + g["text"])
+        if g.get("when") == "now":
+            line += " Act on this now: play it out this turn and end by asking the players what they do."
+        else:
+            line += " Work this in naturally as you answer the players' moves."
+        if g.get("standing"):
+            line += (" Keep it as a standing rule for this campaign: save it under ## DM Style Notes in "
+                     "state.md with host_files.py.")
+        return line
+
+    def new_code() -> str:
+        return str(1000 + secrets.randbelow(9000))
+
+    def device_list() -> list:
+        now = time.time()
+        out = []
+        for did, d in devices.items():
+            if d.get("kicked"):
+                continue
+            out.append({"id": did, "seat": d["seat"], "heroes": d["heroes"], "ip": d["ip"],
+                        "online": now - d["last"] < ONLINE_SECS,
+                        "ago": int(now - d["last"]), "label": d.get("label", ""),
+                        "voice": bool(d.get("voice"))})
+        out.sort(key=lambda x: (x["seat"] != "tv", x["seat"]))
+        return out
+
+    def public() -> dict:
+        """What every page may see: no code, no token."""
+        out = {k: game[k] for k in ("name", "campaign", "tone", "rating", "status",
+                                    "begun", "narrate_tv", "sfx", "voice", "heroes",
+                                    "dice", "turn_seconds", "campaign_mode", "players")}
+        out["seats"] = seats()
+        out["voice"] = voice_now() or read_voice() or ""
+        out["voice_engine"] = engine()
+        out["hear_engine"] = game["hear_engine"] if hear_ready() else "device"
+        return out
+
+    def hear_ready() -> bool:
+        return oai is not None and bool(oai.api_key())
+
+    def push() -> None:
+        with lock:
+            pub = public()
+            pub["seated"] = sorted({h for d in device_list() if d["online"] for h in d["heroes"]})
+            pub["tv_online"] = any(d["online"] and d["seat"] == "tv" for d in device_list())
+            pub["tv_voice"] = any(d["online"] and d["seat"] == "tv" and d["voice"] for d in device_list())
+        broadcast({"table": pub})
+
+    # ── who may do what ──────────────────────────────────────────────────
+    # Scripts and the console use the full token. Joining with the game code only gives a
+    # player token, which works on PLAYER_PATHS and nothing else. The console needs the PIN.
+    player_token = hmac.new(lan_token.encode(), b"player", hashlib.sha256).hexdigest() if lan_token else ""
+    console_cookies: dict = {}           # session -> expiry (a restart signs everyone out)
+    pin_bad = {"n": 0, "until": 0.0}
+    PIN_FILE = os.path.expanduser("~/.config/claude-dnd/console-pin")
+    PLAYER_PATHS = {"/game", "/game/hello", "/game/spoken", "/game/bye", "/game/save", "/tts",
+                    "/player-input/dice", "/player-input/ready", "/player-input/stage",
+                    "/player-input/unstage", "/map/move", "/map/undo",
+                    "/hear/start"}
+    PLAYER_PREFIXES = ("/hear/audio/", "/hear/stop/")
+
+    def read_pin() -> str:
+        try:
+            with open(PIN_FILE, encoding="utf-8") as f:
+                p = f.read().strip()
+            if len(p) >= 4:
+                return p
+        except OSError:
+            pass
+        p = f"{secrets.randbelow(10**6):06d}"
+        os.makedirs(os.path.dirname(PIN_FILE), exist_ok=True)
+        with os.fdopen(os.open(PIN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            f.write(p + "\n")
+        return p
+
+    if lan_token:
+        read_pin()
+
+    def console_ok() -> bool:
+        if not lan_token:
+            return True
+        return console_cookies.get(request.cookies.get("dnd_console", ""), 0) > time.time()
+
+    # ── limits on what a joined device can spend ─────────────────────────
+    import speech_gate
+    from collections import OrderedDict
+    clips: OrderedDict = OrderedDict()   # (engine, voice, text) -> audio; each line is bought once
+    making: dict = {}                    # key -> Event while that line is being made
+    clip_lock = threading.Lock()
+    CLIP_BYTES = 40_000_000
+    recent = {"move": [], "hear": []}    # times (moves) / (time, seconds of audio)
+
+    def over_cap() -> bool:
+        cap = float(game.get("spend_cap") or 0)
+        return bool(oai and cap and game.get("started_at") and oai.spend(game["started_at"])["usd"] >= cap)
+
+    def player_tts():
+        b = request.get_json(silent=True)
+        if not isinstance(b, dict):
+            return "bad request", 400
+        text = str(b.get("text") or "").strip()
+        if text not in speech_gate.allowed(text_log() if text_log else []):
+            return "not a line from the story", 403
+        b["voice"] = voice_now() or b.get("voice") or ""
+        key = (engine(), b["voice"], text)
+        for _ in range(2):
+            with clip_lock:
+                if key in clips:
+                    clips.move_to_end(key)
+                    r = make_response(clips[key])
+                    r.headers["Content-Type"] = "audio/L16;codec=pcm;rate=24000"
+                    r.headers["Cache-Control"] = "no-store"
+                    return r
+                wait = making.get(key)
+                if wait is None:
+                    if engine() == "openai" and over_cap():
+                        return "spending limit reached", 422
+                    making[key] = threading.Event()
+                    g.clip = key
+                    return None
+            wait.wait(60)
+        return "busy", 429
+
+    @app.after_request
+    def tb_keep_clip(resp):
+        key = getattr(g, "clip", None)
+        if key and resp.status_code == 200:
+            data = resp.get_data()
+            with clip_lock:
+                clips[key] = data
+                while sum(map(len, clips.values())) > CLIP_BYTES and len(clips) > 1:
+                    clips.popitem(last=False)
+        return resp
+
+    @app.teardown_request
+    def tb_clip_done(_e=None):
+        key = getattr(g, "clip", None)
+        if key:
+            with clip_lock:
+                ev = making.pop(key, None)
+            if ev:
+                ev.set()
+
+    def player_move():
+        if game["status"] != "live":
+            return jsonify({"ok": False, "error": "No game is running."}), 409
+        now = time.time()
+        with lock:
+            recent["move"][:] = [t for t in recent["move"] if now - t < 3600]
+            if len(recent["move"]) >= 300 or sum(now - t < 60 for t in recent["move"]) >= 20:
+                return jsonify({"ok": False, "error": "Too many moves at once. Wait a minute."}), 429
+            recent["move"].append(now)
+        return None
+
+    @app.before_request
+    def tb_gate():
+        g.player = False
+        if not lan_token:
+            return None
+        given = request.headers.get("X-DND-Token", "")
+        if given and hmac.compare_digest(given.encode(), player_token.encode()):
+            if request.path in PLAYER_PATHS or request.path.startswith(PLAYER_PREFIXES):
+                g.player = True
+                request.environ["HTTP_X_DND_TOKEN"] = lan_token
+                if request.path == "/tts":
+                    return player_tts()
+                if request.path == "/player-input/stage":
+                    return player_move()
+        if request.path == "/classic" and not console_ok():
+            return redirect("/console")
+        if request.path == "/audio-toggle" and request.method == "POST" and not (token_ok() or console_ok()):
+            return jsonify({"ok": False, "error": "forbidden"}), 403
+        return None
+
+    @app.after_request
+    def tb_echo_move(resp):
+        """Put a player's words in the story feed as soon as they send them."""
+        if request.path == "/player-input/stage" and resp.status_code == 204:
+            b = request.get_json(force=True, silent=True) or {}
+            who, text = str(b.get("character", ""))[:50].strip(), " ".join(str(b.get("text", "")).split())[:1000]
+            if who and text:
+                try:
+                    app.test_client().post("/chunk", json={"player": who, "text": text},
+                                           headers={"X-DND-Token": lan_token or ""})
+                except Exception as e:
+                    print("  (couldn't show a move:", e, ")")
+        return resp
+
+    @app.route("/console/login", methods=["POST"])
+    def tb_console_login():
+        with lock:
+            now = time.time()
+            if now < pin_bad["until"]:
+                return bad("Too many wrong tries. Wait a few minutes.", 429)
+            if not hmac.compare_digest(str(body().get("pin", "")).strip().encode(), read_pin().encode()):
+                pin_bad["n"] += 1
+                if pin_bad["n"] >= 5:
+                    pin_bad["n"], pin_bad["until"] = 0, now + 300
+                return bad("That PIN isn't right.", 403)
+            pin_bad["n"] = 0
+            for k in [k for k, v in console_cookies.items() if v < now]:
+                console_cookies.pop(k)
+            sid = secrets.token_urlsafe(32)
+            console_cookies[sid] = now + 30 * 86400
+        r = make_response(jsonify({"ok": True}))
+        r.set_cookie("dnd_console", sid, max_age=30 * 86400, httponly=True, samesite="Strict")
+        return r
+
+    def page(name: str, with_token: bool):
+        return render_template(name, lan_token=(lan_token or "") if with_token else "",
+                               needs_token="1" if lan_token else "0",
+                               narrator_voice=read_voice() or "",
+                               tts_available=tts_available,
+                               tts_voices=",".join(voices()),
+                               game_live=(game.get("status") == "live"))
+
+    # ── the talk button (gpt-realtime-whisper) ───────────────────────────
+    # The page posts raw 24 kHz 16-bit audio while the button is held; the key stays here.
+    @app.route("/hear/start", methods=["POST"])
+    def tb_hear_start():
+        if not token_ok():
+            return bad("forbidden", 403)
+        if oai is None or game["hear_engine"] != "openai":
+            return bad("The OpenAI talk button is off.", 409)
+        if game["status"] != "live":
+            return bad("No game is running.", 409)
+        if over_cap():
+            return bad("This game's OpenAI limit is used up. Type your move instead.", 429)
+        with lock:
+            recent["hear"][:] = [x for x in recent["hear"] if time.time() - x[0] < 3600]
+            if sum(x[1] for x in recent["hear"]) > 2400:      # 40 minutes of talking an hour
+                return bad("The talk button needs a rest. Type your move instead.", 429)
+        try:
+            return jsonify({"ok": True, "id": oai.listen_start().id})
+        except oai.VoiceError as e:
+            return bad(str(e), e.status)
+
+    @app.route("/hear/audio/<lid>", methods=["POST"])
+    def tb_hear_audio(lid):
+        if not token_ok():
+            return bad("forbidden", 403)
+        n = oai.listen_get(lid) if oai else None
+        if n is None:
+            return bad("not listening", 404)
+        if (request.content_length or 0) > 500_000:
+            return bad("too much audio at once", 413)
+        try:
+            data = request.get_data()
+            with lock:
+                recent["hear"].append((time.time(), len(data) / 48000))
+            n.add(data)
+        except (oai.VoiceError, OSError) as e:
+            return bad(str(e), getattr(e, "status", 502))
+        return jsonify({"ok": True, "text": n.text()})
+
+    @app.route("/hear/stop/<lid>", methods=["POST"])
+    def tb_hear_stop(lid):
+        if not token_ok():
+            return bad("forbidden", 403)
+        try:
+            return jsonify({"ok": True, "text": oai.listen_stop(lid, bool(body().get("cancel"))) if oai else ""})
+        except (oai.VoiceError, OSError) as e:
+            return bad(str(e), getattr(e, "status", 502))
+
+    # ── pages ────────────────────────────────────────────────────────────
+    @app.route("/")
+    @app.route("/join")
+    def tb_join():
+        return page("table_join.html", False)
+
+    @app.route("/console")
+    def tb_console():
+        r = make_response(page("table_console.html", True) if console_ok() else page("table_pin.html", False))
+        r.headers["Cache-Control"] = "no-store"
+        return r
+
+    @app.route("/tv")
+    def tb_tv():
+        return page("table_tv.html", False)
+
+    @app.route("/play")
+    def tb_play():
+        return page("table_play.html", False)
+
+    # ── data ─────────────────────────────────────────────────────────────
+    def campaigns() -> list:
+        out = []
+        if camp_root.is_dir():
+            for d in sorted(camp_root.iterdir(), key=lambda p: -p.stat().st_mtime):
+                if d.is_dir() and (d / "state.md").exists():
+                    chars = sorted(p.stem for p in (d / "characters").glob("*.md")
+                                   if not p.name.startswith((".", "_"))) \
+                        if (d / "characters").is_dir() else []
+                    title = d.name
+                    try:
+                        first = (d / "state.md").read_text(encoding="utf-8").splitlines()[0]
+                        if first.startswith("#"):
+                            title = first.lstrip("# ").strip() or d.name
+                            if title.lower().startswith("campaign:"):
+                                title = title[9:].strip() or d.name
+                    except Exception:
+                        pass
+                    out.append({"id": d.name, "title": title, "heroes": chars})
+        return out
+
+    @app.route("/game")
+    def tb_game():
+        with lock:
+            out = public()
+            admin = token_ok() and bool(request.args.get("admin"))
+            if admin and g.player:              # the TV shows the code and address; nothing more
+                out["code"], out["join_host"] = game["code"], lan_host()
+            elif admin:
+                out["code"] = game["code"]
+                out["devices"] = device_list()
+                out["difficulty"] = game["difficulty"]
+                out["permissiveness"] = game["permissiveness"]
+                out["campaigns"] = campaigns()
+                out["voices"] = voices()
+                out["voice_local"] = game["voice"]
+                out["voice_openai"] = game["voice_openai"] or (oai.DEFAULT_VOICE if oai else "")
+                out["voices_openai"] = list(oai.VOICES) if oai else []
+                out["voices_local"] = sorted(tts._LOCAL_VOICES) if tts is not None and hasattr(tts, "_LOCAL_VOICES") else voices()
+                out["has_local"] = bool(tts is not None and hasattr(tts, "has_local") and tts.has_local())
+                out["hear_engine"] = game["hear_engine"]
+                if oai:
+                    lt = time.localtime()
+                    out["spend"] = {"game": oai.spend(game["started_at"] or time.time()),
+                                    "month": oai.spend(time.mktime((lt.tm_year, lt.tm_mon, 1, 0, 0, 0, 0, 0, -1)))}
+                out["started_at"] = game["started_at"]
+                out["image_model"] = game["image_model"]
+                out["portraits"] = game["portraits"]
+                out["image_style"] = game["image_style"]
+                out["host"] = host.status() if host else {"state": "off", "available": False}
+                out["guidance"] = [dict(g) for g in game.get("guidance", [])
+                                   if g.get("campaign", game.get("campaign")) == game.get("campaign")][-15:]
+                out["notices"] = [n for n in notices if time.time() - n["at"] < 3 * 3600]
+                out["auto_host"] = game["auto_host"]
+                out["dm_effort"] = game.get("dm_effort", "low")
+                out["spend_cap"] = game["spend_cap"]
+                out["image_quality"] = game.get("image_quality", "medium")
+                out["scene_pics"] = game.get("scene_pics", "key")
+                out["new_name"] = game["new_name"]
+                out["new_idea"] = game["new_idea"]
+                m = game.get("module")
+                out["module"] = {"name": m["name"], "size": m["size"]} if m and os.path.exists(m["path"]) else None
+                out["join_host"] = lan_host()
+                out["narrator_voice"] = read_voice() or ""
+                k = read_secrets().get("openai_api_key", "")
+                out["openai_key"] = ("set, ends in " + k[-4:]) if k else ""
+            out["seated"] = sorted({h for d in device_list() if d["online"] for h in d["heroes"]})
+            out["tv_online"] = any(d["online"] and d["seat"] == "tv" for d in device_list())
+            out["tv_voice"] = any(d["online"] and d["seat"] == "tv" and d["voice"] for d in device_list())
+        stats = get_stats() or {}
+        out["party"] = [p.get("name") for p in stats.get("players", []) if p.get("name")]
+        return jsonify(out)
+
+    def bad(msg, code=400):
+        return jsonify({"ok": False, "error": msg}), code
+
+    def body() -> dict:
+        return request.get_json(silent=True) or {}
+
+    def apply_settings(b: dict) -> None:
+        for k in EDITABLE:
+            if k not in b:
+                continue
+            v = b[k]
+            if k in CHOICES:
+                if v in CHOICES[k]:
+                    game[k] = v
+            elif k in ("narrate_tv", "sfx", "portraits", "auto_host"):
+                game[k] = bool(v)
+            elif k == "spend_cap":
+                try:
+                    game[k] = max(0, min(200, round(float(v), 2)))
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            elif k == "turn_seconds":
+                try:
+                    game[k] = max(0, min(600, int(v)))
+                except (TypeError, ValueError):
+                    pass
+            elif k in ("heroes", "players"):
+                if isinstance(v, list):
+                    clean = []
+                    for h in v:
+                        h = " ".join("".join(c for c in str(h) if c.isalnum() or c in " '-").split())[:40]
+                        if h and h.lower() not in [x.lower() for x in clean]:
+                            clean.append(h)
+                    game[k] = clean[:8]
+            elif k == "new_idea":
+                game[k] = " ".join(str(v).split())[:600]
+            elif k == "voice":
+                if engine() == "openai" and oai and v in oai.VOICES:
+                    game["voice_openai"] = v           # the TV's own voice menu
+                elif not v or v in voices() or v in getattr(tts, "_LOCAL_VOICES", ()):
+                    game[k] = v or ""
+            elif k == "voice_openai":
+                if oai and v in oai.VOICES:
+                    game[k] = v
+            elif k == "image_model":
+                v = "".join(c for c in str(v) if c.isalnum() or c in "-._")[:60]
+                game[k] = v or DEFAULTS["image_model"]
+            elif k == "image_style":
+                game[k] = " ".join(str(v).split())[:500]
+            else:
+                game[k] = str(v).strip()[:80]
+
+    @app.route("/game/save", methods=["POST"])
+    def tb_save():
+        if not token_ok():
+            return bad("forbidden", 403)
+        with lock:
+            apply_settings({k: v for k, v in body().items() if k == "voice"} if g.player else body())
+            if host:
+                host.effort = game.get("dm_effort") or ""      # takes effect from the next turn
+                host.scene_pics = game.get("scene_pics") or "key"
+            save()
+            if game["status"] == "live":
+                write_campaign_settings()
+        apply_engine()
+        push()
+        return jsonify({"ok": True})
+
+    @app.route("/game/start", methods=["POST"])
+    def tb_start():
+        if not token_ok():
+            return bad("forbidden", 403)
+        fresh_campaign = False
+        with lock:
+            prev_new = game["campaign"] if (game["campaign_mode"] == "new" and game["status"] == "live") else None
+            before = dict(game)
+
+            def bad_start(msg):       # a refused Start leaves the saved game as it was
+                game.clear()
+                game.update(before)
+                return bad(msg)
+            apply_settings(body())
+            if game["campaign_mode"] == "new":
+                if not game["new_name"]:
+                    return bad_start("Give the new campaign a name.")
+                if not game["players"]:
+                    return bad_start("Add at least one player.")
+                cid = slug(game["new_name"])
+                if not cid:
+                    return bad_start("Pick a name with some letters in it.")
+                if (camp_root / cid).exists() and prev_new != cid:
+                    return bad_start(f"There is already a campaign called {cid}. Choose Continue a campaign to play it, or pick another name.")
+                fresh_campaign = prev_new != cid
+                game["campaign"] = cid
+                game["heroes"] = []
+            elif not game["heroes"]:
+                return bad_start("Pick at least one hero.")
+            if not game["name"]:
+                game["name"] = game["new_name"] if game["campaign_mode"] == "new" else "Game night"
+            if game["status"] != "live" or not game["code"]:
+                game["code"] = new_code()
+                game["begun"] = False
+                game["started_at"] = time.time()
+            game["status"] = "live"
+            save()
+            write_campaign_settings()
+        switched = before.get("campaign") != game["campaign"]
+        if switched:
+            # A different game: seal the old one off. New code, every screen re-joins,
+            # nothing waiting (moves, rolls, DM notes) carries across.
+            with lock:
+                game["gen"] = int(game.get("gen") or 1) + 1
+                game["code"] = new_code()
+                game["begun"] = False
+                devices.clear()
+                save()
+            if host:
+                host.stop()
+            if clear_inputs:
+                try:
+                    clear_inputs()
+                except Exception as e:
+                    print("  (table: clearing inputs failed:", e, ")")
+            broadcast({"table_cmd": {"cmd": "rejoin", "gen": game["gen"]}})
+        if before.get("status") != "live" or switched:     # drop moves left over from an old game
+            try:
+                os.remove(os.path.join(os.path.dirname(state_file), ".input_queue"))
+            except OSError:
+                pass
+        if switch_campaign:            # screens show this campaign right away, not last game's
+            try:
+                if game["campaign_mode"] == "new":
+                    if fresh_campaign:
+                        switch_campaign(game["campaign"], game["players"], True)
+                else:
+                    switch_campaign(game["campaign"], game["heroes"])
+            except Exception as e:
+                print("  (table: campaign switch failed:", e, ")")
+        if fresh_campaign and clear_table:
+            clear_table()          # new world: no old heroes or story on the screens
+        if game["auto_host"]:
+            host_up(fresh_campaign)
+        elif host:
+            host.stop()
+        apply_engine()
+        push()
+        return jsonify({"ok": True, "code": game["code"]})
+
+    @app.route("/game/apikey", methods=["POST"])
+    def tb_apikey():
+        """Save (or clear, with an empty key) the OpenAI key used for pictures and voice.
+        The key never goes back to a browser; only its last 4 characters."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        key = str(body().get("openai_api_key", "")).strip()
+        if key and (len(key) < 20 or len(key) > 300 or any(c.isspace() for c in key)):
+            return bad("That doesn't look like an OpenAI key (they start with sk-).")
+        with lock:
+            d = read_secrets()
+            if key:
+                d["openai_api_key"] = key
+            else:
+                d.pop("openai_api_key", None)
+            write_secrets(d)
+        push()
+        return jsonify({"ok": True, "openai_key": ("set, ends in " + key[-4:]) if key else ""})
+
+    MODULE_TYPES = {".pdf", ".md", ".markdown", ".txt", ".docx"}
+
+    def docx_to_markdown(data: bytes) -> str:
+        """Word -> Markdown with no extra libraries (the importer's python-docx may be missing)."""
+        import html
+        import io
+        import re
+        import zipfile
+        xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode("utf-8", "replace")
+        out = []
+        for para in re.findall(r"<w:p[ >].*?</w:p>|<w:p/>", xml, flags=re.S):
+            text = "".join(re.findall(r"<w:t[^>]*>(.*?)</w:t>|<w:tab/>", para, flags=re.S))
+            text = html.unescape(text).strip()
+            if not text:
+                continue
+            m = re.search(r'<w:pStyle w:val="(?:Heading|heading)\s*(\d)"', para)
+            if m:
+                text = "#" * min(6, int(m.group(1))) + " " + text
+            elif re.search(r'<w:pStyle w:val="Title"', para):
+                text = "# " + text
+            elif "<w:numPr>" in para:
+                text = "- " + text
+            out.append(text)
+        return "\n\n".join(out) + "\n"
+    modules_dir = os.path.join(os.path.dirname(state_file), "table_modules")
+
+    @app.route("/game/module", methods=["POST"])
+    def tb_module():
+        """Upload an adventure module (PDF, Word, Markdown or text) for a new campaign."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        f = request.files.get("file")
+        if not f or not f.filename:
+            return bad("No file was sent.")
+        base = os.path.basename(f.filename.replace("\\", "/"))
+        stem, ext = os.path.splitext(base)
+        ext = ext.lower()
+        if ext not in MODULE_TYPES:
+            return bad("Use a PDF, Word (.docx), Markdown or text file.")
+        data = f.read(200 * 1024 * 1024 + 1)
+        if len(data) > 200 * 1024 * 1024:
+            return bad("That file is over 200 MB.")
+        if not data:
+            return bad("That file is empty.")
+        if ext == ".pdf" and not data.startswith(b"%PDF"):
+            return bad("That doesn't look like a real PDF.")
+        if ext == ".docx" and not data.startswith(b"PK"):
+            return bad("That doesn't look like a real Word file.")
+        if ext in (".md", ".markdown", ".txt"):
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                try:
+                    data = data.decode("cp1252").encode("utf-8")
+                except UnicodeDecodeError:
+                    return bad("Couldn't read that text file.")
+        safe = slug(stem) or "module"
+        os.makedirs(modules_dir, exist_ok=True)
+        path = os.path.join(modules_dir, f"{time.strftime('%Y%m%d-%H%M%S')}-{safe}{ext}")
+        with open(path, "wb") as out:
+            out.write(data)
+        if ext == ".docx":                 # hand the DM plain text it can always read
+            try:
+                md = docx_to_markdown(data)
+            except Exception:
+                return bad("Couldn't read that Word file. Try saving it as PDF.")
+            if len(md.split()) < 20:
+                return bad("That Word file looks empty.")
+            os.remove(path)
+            path = path[:-5] + ".md"
+            with open(path, "w", encoding="utf-8") as out:
+                out.write(md)
+        with lock:
+            old = game.get("module")
+            game["module"] = {"path": path, "name": base[:120], "size": len(data)}
+            if not game["new_name"]:
+                game["new_name"] = stem.replace("_", " ").replace("-", " ").strip()[:60]
+            save()
+        if old and old.get("path") != path and os.path.dirname(old.get("path", "")) == modules_dir:
+            try:
+                os.remove(old["path"])
+            except OSError:
+                pass
+        return jsonify({"ok": True, "module": {"name": game["module"]["name"], "size": len(data)},
+                        "new_name": game["new_name"]})
+
+    @app.route("/game/module/remove", methods=["POST"])
+    def tb_module_remove():
+        if not token_ok():
+            return bad("forbidden", 403)
+        with lock:
+            old = game.get("module")
+            game["module"] = None
+            save()
+        if old and os.path.dirname(old.get("path", "")) == modules_dir:
+            try:
+                os.remove(old["path"])
+            except OSError:
+                pass
+        return jsonify({"ok": True})
+
+    @app.route("/game/newcode", methods=["POST"])
+    def tb_newcode():
+        if not token_ok():
+            return bad("forbidden", 403)
+        with lock:
+            game["code"] = new_code()
+            save()
+        return jsonify({"ok": True, "code": game["code"]})
+
+    @app.route("/game/begin", methods=["POST"])
+    def tb_begin():
+        if not token_ok():
+            return bad("forbidden", 403)
+        with lock:
+            game["begun"] = True
+            save()
+            seated = sorted({h for d in device_list() if d["online"] for h in d["heroes"]})
+            g = dict(game)
+        who = ", ".join(seated) if seated else "nobody has joined on an iPad yet"
+        mod = g.get("module")
+        if mod and not os.path.exists(mod.get("path", "")):
+            mod = None
+        if g["campaign_mode"] == "new" and mod:
+            msg = (f"(Table console) Start a NEW campaign called \"{g['new_name']}\" (folder name {g['campaign']}) "
+                   f"from the uploaded adventure module {mod['path']} — import it with /dm:dnd import \"{mod['path']}\" {g['campaign']}. "
+                   + (f"Extra wishes: {g['new_idea']}. " if g['new_idea'] else "")
+                   + f"Players at the table: {', '.join(g['players'])} (on iPads: {who}). "
+                   f"Settings: {settings_line()}. Tell the table it will take a few minutes to read the book, "
+                   "then help each player make their hero (use the module's suggestions if it has them), one question at a time, and begin.")
+        elif g["campaign_mode"] == "new":
+            msg = (f"(Table console) Start a NEW campaign called \"{g['new_name']}\" (folder name {g['campaign']}). "
+                   f"The idea: {g['new_idea'] or 'up to you; ask the players what they want'}. "
+                   f"Players at the table: {', '.join(g['players'])} (on iPads: {who}). "
+                   f"Settings: {settings_line()}. "
+                   "Create the campaign, then help each player make their hero right here at the table, "
+                   "one question at a time, and begin the story.")
+        else:
+            msg = (f"(Table console) Begin. Load the campaign {g['campaign']} and continue where we left off. "
+                   f"Heroes tonight: {', '.join(g['heroes'])} (on iPads: {who}). Settings: {settings_line()}.")
+        if host and host.enabled:
+            host.arm()
+        begin_story(msg)
+        push()
+        return jsonify({"ok": True})
+
+    WRAP_UP = ("(Table console) The owner is ending the game for tonight. Wrap up now: give the table a short, "
+               "spoiler-free closing beat and say goodnight on the display. Then do the end-of-session save the dm:dnd "
+               "skill describes (session log, state.md current situation and next beat, NPC and character updates, "
+               "faction moves, session tail), using host_files.py for every write. Skip the calibration questions. Keep it brief.")
+
+    def finish_end() -> None:
+        with lock:
+            game["status"] = "ended"
+            game["code"] = ""
+            game["begun"] = False
+            save()
+            write_campaign_settings()
+        if host:
+            host.stop()
+        push()
+
+    def _after_turn(ok: bool) -> None:
+        if game.get("status") == "ending":     # the wrap-up turn is done (or failed): finish ending
+            finish_end()
+    if host:
+        host.after_turn = _after_turn
+
+    @app.route("/game/end", methods=["POST"])
+    def tb_end():
+        """End the game. With {"save": true} the DM wraps up and saves first, then the game ends."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        want_save = bool(body().get("save"))
+        can_save = bool(host and host.enabled and host.armed)
+        if want_save and can_save and game.get("status") == "live":
+            with lock:
+                game["status"] = "ending"
+                save()
+            qf = os.path.join(os.path.dirname(state_file), ".input_queue")
+            try:
+                prev = open(qf, encoding="utf-8").read().strip() if os.path.exists(qf) else ""
+                with open(qf, "w", encoding="utf-8") as f:
+                    f.write((prev + "\n" if prev else "") + "[Everybody]: " + WRAP_UP)
+            except OSError:
+                finish_end()
+                return jsonify({"ok": True, "saved": False})
+            push()
+            return jsonify({"ok": True, "saving": True})
+        finish_end()
+        return jsonify({"ok": True, "saved": False})
+
+    @app.route("/game/kick", methods=["POST"])
+    def tb_kick():
+        if not token_ok():
+            return bad("forbidden", 403)
+        did = str(body().get("device", ""))
+        with lock:
+            if did in devices:
+                devices[did]["kicked"] = True
+        broadcast({"table_cmd": {"cmd": "kick", "device": did}})
+        push()
+        return jsonify({"ok": True})
+
+    @app.route("/game/tv", methods=["POST"])
+    def tb_tvcmd():
+        if not token_ok():
+            return bad("forbidden", 403)
+        cmd = str(body().get("cmd", ""))
+        if cmd not in ("test_sound", "show_code", "hide_code", "reload"):
+            return bad("unknown command")
+        msg = {"cmd": cmd}
+        if cmd == "show_code":
+            with lock:
+                msg["code"] = game["code"]
+        broadcast({"table_cmd": msg})
+        return jsonify({"ok": True})
+
+    @app.route("/game/join", methods=["POST"])
+    def tb_joincode():
+        code = str(body().get("code", "")).strip()
+        with lock:
+            live = game["status"] == "live" and game["code"]
+            if not live:
+                return bad("No game is running right now. Ask the grown-up to press Start.", 404)
+            if not secrets.compare_digest(code, game["code"]):
+                time.sleep(0.6)
+                return bad("That code doesn't match. Check the TV or ask the grown-up.", 404)
+            heroes = seats()
+            name = game["name"]
+        if not heroes and game["campaign_mode"] != "new":
+            stats = get_stats() or {}
+            heroes = [p.get("name") for p in stats.get("players", []) if p.get("name")]
+        return jsonify({"ok": True, "token": player_token, "heroes": heroes, "name": name, "gen": game.get("gen", 1),
+                        "new_campaign": game["campaign_mode"] == "new"})
+
+    @app.route("/game/hello", methods=["POST"])
+    def tb_hello():
+        if not token_ok():
+            return bad("forbidden", 403)
+        b = body()
+        did = str(b.get("device", ""))[:64]
+        if not did:
+            return bad("device required")
+        seat = "tv" if b.get("seat") == "tv" else "hero"
+        heroes = [str(h)[:48] for h in (b.get("heroes") or [])][:4] if seat == "hero" else []
+        changed = False
+        with lock:
+            try:
+                their_gen = int(b.get("gen") or 0)
+            except (TypeError, ValueError):
+                their_gen = 0
+            if their_gen != int(game.get("gen") or 1):      # joined a different (earlier) game
+                devices.pop(did, None)
+                return jsonify({"ok": False, "rejoin": True})
+            d = devices.get(did)
+            if d and d.get("kicked"):
+                return jsonify({"ok": False, "kicked": True})
+            voice = bool(b.get("voice")) if seat == "tv" else False
+            if (not d or d["seat"] != seat or d["heroes"] != heroes or d.get("voice") != voice
+                    or time.time() - d["last"] > ONLINE_SECS):
+                changed = True
+            devices[did] = {"seat": seat, "heroes": heroes, "ip": request.remote_addr or "",
+                            "last": time.time(), "kicked": False, "voice": voice,
+                            "label": str(b.get("label", ""))[:40]}
+            st = game["status"]
+        if changed:
+            push()
+        return jsonify({"ok": True, "status": st})
+
+    @app.route("/game/spoken", methods=["POST"])
+    def tb_spoken():
+        """The TV started reading part N of a story block (or gave up on audio).
+
+        Pads hold story text until this arrives, so everyone sees each sentence
+        when the TV says it instead of reading ahead and being talked over.
+        """
+        if not token_ok():
+            return bad("forbidden", 403)
+        b = body()
+        bid = str(b.get("id", ""))[:40]
+        if not bid:
+            return bad("id required")
+        try:
+            part = max(-1, min(200, int(b.get("part", 0))))
+        except (TypeError, ValueError):
+            part = 0
+        broadcast({"table_spoken": {"id": bid, "part": part,
+                                    "done": bool(b.get("done")), "failed": bool(b.get("failed"))}})
+        return jsonify({"ok": True})
+
+    @app.route("/portrait/<name>")
+    def tb_portrait(name):
+        """NPC/hero art: <campaign>/portraits/<slug>.(png|jpg|webp). 404 when none yet."""
+        with lock:
+            camp = request.args.get("campaign") or game.get("campaign") or ""
+        if "/" in camp or camp.startswith("."):
+            abort(404)
+        slug = "".join(c if c.isalnum() else "-" for c in name.lower()).strip("-")[:60]
+        d = camp_root / camp / "portraits"
+        if camp and slug and d.is_dir():
+            for ext in ("png", "jpg", "webp"):
+                if (d / f"{slug}.{ext}").exists():
+                    return send_from_directory(str(d), f"{slug}.{ext}", max_age=30)
+        abort(404)
+
+    notices: list = []              # recent problems worth telling the grown-up (pictures failing, etc.)
+
+    @app.route("/scene/<name>")
+    def tb_scene(name):
+        """A drawn scene picture: <campaign>/scenes/<slug>.png"""
+        with lock:
+            camp = request.args.get("campaign") or game.get("campaign") or ""
+        if not camp or "/" in camp or camp.startswith("."):
+            abort(404)
+        sl = "".join(c if c.isalnum() else "-" for c in name.lower()).strip("-")[:60]
+        d = camp_root / camp / "scenes"
+        if sl and (d / f"{sl}.png").exists():
+            return send_from_directory(str(d), f"{sl}.png", max_age=60)
+        abort(404)
+
+    @app.route("/game/show", methods=["POST"])
+    def tb_show():
+        """Put a drawn scene on the TV (called by portrait.py when a scene is ready)."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        b = body()
+        name = str(b.get("name", ""))[:120]
+        camp = str(b.get("campaign") or game.get("campaign") or "")
+        if not name or "/" in camp:
+            return bad("name required")
+        broadcast({"table_show": {"caption": name, "url": "/scene/" + urllib.parse.quote(name) +
+                                  "?campaign=" + urllib.parse.quote(camp) + "&v=" + str(int(time.time()))}})
+        return jsonify({"ok": True})
+
+    @app.route("/game/notice", methods=["POST"])
+    def tb_notice():
+        """Something the grown-up should know about (shown in the console)."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        text = " ".join(str(body().get("text", "")).split())[:400]
+        if text:
+            notices.append({"text": text, "at": time.time()})
+            del notices[:-8]
+            broadcast({"table_notice": {"text": text}})
+        return jsonify({"ok": True})
+
+    @app.route("/portraits")
+    def tb_portraits():
+        """Names that have a picture in the current campaign (for the TV's scene panel)."""
+        with lock:
+            camp = request.args.get("campaign") or game.get("campaign") or ""
+        if not camp or "/" in camp or camp.startswith("."):
+            return jsonify([])
+        try:
+            idx = json.load(open(camp_root / camp / "portraits" / "index.json", encoding="utf-8"))
+        except Exception:
+            idx = {}
+        return jsonify(sorted(idx.keys()))
+
+    PIC_TYPES = {b"\x89PNG": "png", b"\xff\xd8\xff": "jpg"}
+
+    def pic_slug(name: str) -> str:
+        return "".join(c if c.isalnum() else "-" for c in name.lower()).strip("-")[:60]
+
+    def camp_ok(camp: str) -> bool:
+        return bool(camp) and "/" not in camp and not camp.startswith(".") and (camp_root / camp).is_dir()
+
+    def read_index(d: Path) -> dict:
+        try:
+            return json.load(open(d / "index.json", encoding="utf-8"))
+        except Exception:
+            return {}
+
+    @app.route("/campaign-cast")
+    def tb_cast():
+        """Everyone in a campaign who could have a picture: NPCs, heroes, and anyone already drawn."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        camp = request.args.get("campaign") or game.get("campaign") or ""
+        if not camp_ok(camp):
+            return jsonify([])
+        d = camp_root / camp
+        names, kinds = [], {}
+
+        def add(n, kind):
+            n = n.strip().strip("*").strip()
+            if n and n.lower() not in [x.lower() for x in names] and len(n) <= 60:
+                names.append(n)
+                kinds[n] = kind
+        try:
+            for line in (d / "npcs.md").read_text(encoding="utf-8").splitlines():
+                if line.startswith("|") and not line.startswith("|--") and not line.startswith("| Name"):
+                    add(line.strip("|").split("|")[0], "NPC")
+        except Exception:
+            pass
+        if (d / "characters").is_dir():
+            for f in sorted((d / "characters").glob("*.md")):
+                if not f.name.startswith((".", "_")):
+                    add(f.stem, "Hero")
+        idx = read_index(d / "portraits")
+        for n in idx:
+            add(n, kinds.get(n, "Character"))
+        out = []
+        for n in names:
+            sl = pic_slug(n)
+            has = any((d / "portraits" / f"{sl}.{e}").exists() for e in ("png", "jpg", "webp"))
+            out.append({"name": n, "kind": kinds[n], "picture": has,
+                        "source": (idx.get(n) or {}).get("source", "drawn" if has else "")})
+        out.sort(key=lambda x: (x["kind"] != "Hero", x["name"].lower()))
+        return jsonify(out)
+
+    @app.route("/game/portrait", methods=["POST"])
+    def tb_portrait_upload():
+        """The owner's own illustration for a character (replaces any drawn one)."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        camp = request.form.get("campaign") or game.get("campaign") or ""
+        name = " ".join(str(request.form.get("name", "")).split())[:60]
+        f = request.files.get("file")
+        if not camp_ok(camp):
+            return bad("Pick a campaign first.")
+        if not name or not pic_slug(name):
+            return bad("Give the character's name.")
+        if not f:
+            return bad("No picture was sent.")
+        data = f.read(15 * 1024 * 1024 + 1)
+        if len(data) > 15 * 1024 * 1024:
+            return bad("That picture is over 15 MB.")
+        ext = next((e for magic, e in PIC_TYPES.items() if data.startswith(magic)), None)
+        if not ext and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            ext = "webp"
+        if not ext:
+            return bad("Use a PNG, JPEG or WebP picture.")
+        d = camp_root / camp / "portraits"
+        d.mkdir(parents=True, exist_ok=True)
+        sl = pic_slug(name)
+        for e in ("png", "jpg", "webp"):            # one picture per character
+            try:
+                (d / f"{sl}.{e}").unlink()
+            except FileNotFoundError:
+                pass
+        (d / f"{sl}.{ext}").write_bytes(data)
+        idx = read_index(d)
+        idx[name] = {"file": f"{sl}.{ext}", "source": "uploaded", "drawn": time.strftime("%Y-%m-%d %H:%M")}
+        (d / "index.json").write_text(json.dumps(idx, indent=2), encoding="utf-8")
+        return jsonify({"ok": True, "name": name})
+
+    @app.route("/game/portrait/delete", methods=["POST"])
+    def tb_portrait_delete():
+        if not token_ok():
+            return bad("forbidden", 403)
+        b = body()
+        camp = str(b.get("campaign") or game.get("campaign") or "")
+        name = str(b.get("name", ""))[:60]
+        if not camp_ok(camp) or not name:
+            return bad("bad request")
+        d = camp_root / camp / "portraits"
+        sl = pic_slug(name)
+        for e in ("png", "jpg", "webp"):
+            try:
+                (d / f"{sl}.{e}").unlink()
+            except FileNotFoundError:
+                pass
+        idx = read_index(d)
+        if name in idx:
+            del idx[name]
+            (d / "index.json").write_text(json.dumps(idx, indent=2), encoding="utf-8")
+        return jsonify({"ok": True})
+
+    @app.route("/game/bye", methods=["POST"])
+    def tb_bye():
+        if not token_ok():
+            return bad("forbidden", 403)
+        did = str(body().get("device", ""))[:64]
+        with lock:
+            devices.pop(did, None)
+        push()
+        return jsonify({"ok": True})
+
+    @app.route("/game/guide", methods=["POST"])
+    def tb_guide():
+        """The owner's private steering for the DM. {"text", "when": "now"|"next", "standing": bool}"""
+        if not token_ok():
+            return bad("forbidden", 403)
+        b = body()
+        text = " ".join(str(b.get("text", "")).split())[:1200]
+        if not text:
+            return bad("Type what you'd like the DM to do.")
+        when = "now" if b.get("when") == "now" else "next"
+        standing = bool(b.get("standing"))
+        with lock:
+            if game.get("status") not in ("live",):
+                return bad("Start a game first.")
+            if not game.get("begun"):
+                when = "next"            # before Begin, it rides along with the Begin message
+            # Nobody to hold it for (DM hosted by hand): send it straight away.
+            if when == "next" and not (host and host.enabled):
+                when = "now"
+            g = {"id": secrets.token_hex(4), "text": text, "when": when, "standing": standing,
+                 "at": time.time(), "status": "waiting", "campaign": game.get("campaign", "")}
+            game.setdefault("guidance", []).append(g)
+            game["guidance"] = game["guidance"][-40:]
+            if when == "now" and game.get("begun"):
+                g["status"] = "delivered"
+                g["delivered_at"] = time.time()
+            save()
+        if g["status"] == "delivered":
+            qf = os.path.join(os.path.dirname(state_file), ".input_queue")
+            prev = open(qf, encoding="utf-8").read().strip() if os.path.exists(qf) else ""
+            with open(qf, "w", encoding="utf-8") as f:
+                f.write((prev + "\n" if prev else "") + "[Everybody]: " + guidance_line(g))
+        return jsonify({"ok": True, "guidance": g})
+
+    @app.route("/game/guide/cancel", methods=["POST"])
+    def tb_guide_cancel():
+        if not token_ok():
+            return bad("forbidden", 403)
+        gid = str(body().get("id", ""))
+        with lock:
+            for g in game.get("guidance", []):
+                if g.get("id") == gid and g.get("status") == "waiting":
+                    g["status"] = "cancelled"
+            save()
+        return jsonify({"ok": True})
+
+    @app.route("/game/host", methods=["POST"])
+    def tb_host():
+        """Restart or stop the background DM from the console."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        act = str(body().get("action", ""))
+        if not host:
+            return bad("The background DM isn't available on this computer.")
+        if act == "restart":
+            with lock:
+                game["auto_host"] = True
+                save()
+            host.stop()
+            host_up(False)
+        elif act == "stop":
+            with lock:
+                game["auto_host"] = False
+                save()
+            host.stop()
+        else:
+            return bad("unknown action")
+        return jsonify({"ok": True, "host": host.status()})
+
+    if game.get("status") == "live":       # display restarted mid-game: keep the DM running
+        host_up(False)
+
+    return game

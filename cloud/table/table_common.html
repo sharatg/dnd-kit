@@ -1,0 +1,240 @@
+<link rel="icon" href="/favicon.ico">
+<style>
+  :root {
+    --bg:#120E0B; --panel:#1A1410; --panel2:#241D16; --line:#3A2E22; --line2:#5A4630;
+    --ink:#F2E8D8; --ink2:#D9CBB4; --mute:#B9A88F; --faint:#8E7F6A;
+    --gold:#E2B955; --gold2:#F7E2AE; --green:#6CC07E; --greenbg:#233B2A; --greenline:#4F8A5E;
+    --amber:#D9B34E; --red:#D9604A; --redbg:#2A1714; --redline:#6E3328; --blue:#8DD0F0;
+    --serif: Literata, Georgia, "Times New Roman", serif;
+    --display: Cinzel, Georgia, serif;
+    --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --scale: 1;
+  }
+  :root[data-theme="light"] {
+    --bg:#F4EDE1; --panel:#FFFBF4; --panel2:#EFE6D6; --line:#DCCDB4; --line2:#C4AE8A;
+    --ink:#2A2016; --ink2:#4A3B2A; --mute:#6E5D48; --faint:#8E7F6A;
+    --gold:#9A6E14; --gold2:#7A520A; --greenbg:#E1F1E4; --greenline:#5C9A6B; --green:#3E9A55;
+    --redbg:#F8E3DE; --redline:#D49A8C; --amber:#B88A1C; --red:#B8452F; --blue:#2C7BA6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); }
+  button { font-family: inherit; color: inherit; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 3px solid var(--gold); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  * { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+  ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 4px; } ::-webkit-scrollbar-track { background: transparent; }
+  .av { position: relative; overflow: hidden; }
+  .av > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+  .hp { height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; }
+  .hp > i { display: block; height: 100%; border-radius: 6px; background: var(--green); transition: width .4s; }
+  .hp.mid > i { background: var(--amber); } .hp.low > i { background: var(--red); }
+  /* story feed */
+  .story p { margin: 0 0 .8em; font-family: var(--serif); line-height: 1.55; }
+  .story .b-dm, .story .b-npc { color: var(--ink); }
+  .story .b-npc .who { font-family: var(--sans); font-weight: 700; color: var(--gold); font-size: .75em;
+    letter-spacing: .08em; text-transform: uppercase; display: block; margin-bottom: .2em; }
+  .story .b-player { font-family: var(--sans); color: var(--mute); font-size: .8em; margin: 0 0 1em;
+    border-left: 3px solid var(--line2); padding-left: 12px; }
+  .story .b-player b { color: var(--ink2); }
+  .story .b-dice, .story .b-award { font-family: var(--sans); font-size: .72em; color: var(--gold2);
+    background: var(--panel2); border-radius: 8px; padding: 6px 10px; display: inline-block; margin: 0 0 1em; }
+  .story .old { opacity: .55; }
+  .story .part { transition: opacity .5s; }
+  .story .part.wait { opacity: 0; }
+  .story .held { display: none; }
+  .story .last-q { color: var(--gold2); }
+</style>
+<script>
+/* Shared helpers for the table pages (console, join, tv, play). */
+window.T = (function () {
+  const meta = (n) => (document.querySelector('meta[name="' + n + '"]') || {}).content || '';
+  const T = {};
+  T.needsToken = meta('needs-token') === '1';
+  T.token = meta('dnd-token') || localStorage.getItem('dnd_table_token') || '';
+  T.device = localStorage.getItem('dnd_device_id');
+  if (!T.device) {
+    T.device = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+    localStorage.setItem('dnd_device_id', T.device);
+  }
+  T.headers = () => ({ 'Content-Type': 'application/json', 'X-DND-Token': T.token, 'X-DND-Device': T.device });
+  T.post = (url, body) => fetch(url, { method: 'POST', headers: T.headers(), body: JSON.stringify(body || {}) })
+    .then(async r => { let j = {}; try { j = await r.json(); } catch (_) {} j._status = r.status; if (!r.ok && j.ok === undefined) j.ok = false; return j; })
+    .catch(() => ({ ok: false, _status: 0 }));
+  T.get = (url) => fetch(url, { headers: T.headers() }).then(r => r.json());
+  T.esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  T.md = (s) => T.esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+  T.theme = (t) => { document.documentElement.dataset.theme = t; localStorage.setItem('dnd_table_theme', t); };
+  T.theme(localStorage.getItem('dnd_table_theme') || 'dark');
+  T.seat = () => { try { return JSON.parse(localStorage.getItem('dnd_table_seat') || 'null'); } catch (_) { return null; } };
+  T.gen = () => { const s = T.seat(); return (s && s.gen) || 0; };
+  T.leave = () => { localStorage.removeItem('dnd_table_seat'); T.post('/game/bye', { device: T.device }); location.href = '/'; };
+  T.hp = (p) => {
+    const hp = p.hp || {}; const cur = +hp.current || 0, max = +hp.max || 1;
+    const f = Math.max(0, Math.min(1, cur / max));
+    return { cur, max, temp: +hp.temp || 0, pct: Math.round(f * 100), cls: f <= .3 ? 'low' : f <= .7 ? 'mid' : '' };
+  };
+  T.pic = (n) => '<img src="/portrait/' + encodeURIComponent(n) + '" alt="" onerror="this.remove()">';
+  T.initials = (n) => String(n || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  T.same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
+  // Same split on every screen, so "part 3" means the same sentences everywhere.
+  T.split = (text) => {
+    // Small natural pieces: the first is one short sentence (or clause) so the
+    // voice starts fast; later pieces are a sentence or two. Long sentences
+    // break at a comma/semicolon/dash so no piece runs on.
+    const sentences = text.match(/[^.!?…]+(?:[.!?…]+["'”’)\]]*|$)\s*/g) || [text];
+    const units = [];
+    for (const s of sentences) {
+      if (s.length <= 160) { units.push(s); continue; }
+      const bits = s.match(/[^,;:—]+(?:[,;:—]+\s*|$)/g) || [s];
+      let cur = '';
+      for (const b of bits) { if (cur && (cur + b).length > 120) { units.push(cur); cur = ''; } cur += b; }
+      if (cur) units.push(cur);
+    }
+    const parts = []; let cur = '';
+    for (const u of units) {
+      const limit = parts.length === 0 ? 90 : 180;
+      if (cur && (cur + u).length > limit) { parts.push(cur.trim()); cur = ''; }
+      cur += u;
+      if (parts.length === 0 && cur.length >= 40) { parts.push(cur.trim()); cur = ''; }
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return parts.filter(Boolean);
+  };
+  T.hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return 'b' + h.toString(36) + s.length.toString(36); };
+
+  /* Story feed. opts.hold(kind) -> true when new narration should wait for the voice. */
+  T.Story = function (el, opts) {
+    const S = { blocks: [], byId: {}, seen: {} };
+    const keep = opts.keep || 60;
+    function kindOf(p) {
+      if (p.inspiration_award) return 'award';
+      if (p.xp_award) return 'award';
+      if (p.milestone_award) return 'award';
+      if (p.milestone_spend) return null;
+      if (!p.text) return null;
+      if (p.action) return 'player';
+      if (p.player) return 'player';
+      if (p.npc) return 'npc';
+      if (p.dice) return 'dice';
+      if (p.tutor) return null;
+      return 'dm';
+    }
+    function render(b) {
+      const d = document.createElement('div');
+      d.className = 'blk b-' + b.kind;
+      if (b.kind === 'dm' || b.kind === 'npc') {
+        let h = b.kind === 'npc' ? '<span class="who">' + T.esc(b.who) + '</span>' : '';
+        h += b.paras.map(pp => '<p>' + pp.map(i => '<span class="part' + (i < b.shown ? '' : ' wait') + '" data-i="' + i + '">' + T.md(b.parts[i]) + ' </span>').join('') + '</p>').join('');
+        d.innerHTML = h;
+        if (b.shown === 0) d.classList.add('held');
+      } else if (b.kind === 'player') {
+        d.innerHTML = '<b>' + T.esc(b.who) + ':</b> ' + T.esc(b.text.replace(/\s*\[map: [^\]]*\]$/, ''));
+      } else if (b.kind === 'award') {
+        d.textContent = b.text;
+      } else {
+        d.textContent = b.text;
+      }
+      b.el = d;
+      return d;
+    }
+    function paraSplit(b) {
+      // keep paragraph breaks: split each paragraph into parts, numbering parts across the block
+      const paras = b.text.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
+      b.parts = []; b.paras = [];
+      for (const para of paras) {
+        const idx = [];
+        for (const pt of T.split(para.replace(/\s*\n\s*/g, ' '))) { idx.push(b.parts.length); b.parts.push(pt); }
+        b.paras.push(idx);
+      }
+    }
+    S.add = function (p, replay) {
+      const kind = kindOf(p);
+      if (!kind) return null;
+      if (kind === 'player' && !p.dice && !replay && !p.echo && Date.now() - (S.echoAt[String(p.player || p.action).toLowerCase()] || 0) < 240000) return null;   // already shown
+      let text = String(p.text || '');
+      if (p.inspiration_award) text = '★ ' + p.inspiration_award + ' earned a gold star' + (p.reason ? ' — ' + p.reason : '');
+      if (p.xp_award) text = (p.xp_award.summary || 'Experience awarded');
+      if (p.milestone_award) text = '★ ' + p.milestone_award + ': ' + (p.label || 'Milestone');
+      const b = { kind, text, who: p.npc || p.player || p.action || '', id: T.hash(kind + '|' + text), shown: 0 };
+      if (kind === 'dm' || kind === 'npc') {
+        paraSplit(b);
+        b.shown = (!replay && opts.hold && opts.hold(b)) ? 0 : b.parts.length;
+      }
+      S.seen[b.id] = (S.seen[b.id] || 0) + 1;                       // same line said twice
+      if (S.seen[b.id] > 1) b.id += '_' + S.seen[b.id];
+      S.blocks.push(b); S.byId[b.id] = b;
+      el.appendChild(render(b));
+      while (S.blocks.length > keep) { const o = S.blocks.shift(); delete S.byId[o.id]; o.el.remove(); }
+      if (b.shown === 0 && b.parts) b.heldAt = Date.now();
+      S.mark();
+      if (opts.onAdd) opts.onAdd(b, replay);
+      return b;
+    };
+    // Show a player's words the moment they send them (the DM doesn't always repeat them).
+    S.echoAt = {}; let lastStaged = {};
+    S.staged = function (snap) {
+      for (const n of Object.keys(snap)) {
+        const t = String((snap[n] || {}).text || '');
+        if (!t || lastStaged[n] === t) continue;
+        S.add({ player: n, text: t, echo: true }, false);
+        S.echoAt[n.toLowerCase()] = Date.now();
+      }
+      lastStaged = {};
+      for (const n of Object.keys(snap)) lastStaged[n] = (snap[n] || {}).text;
+    };
+    S.reveal = function (id, upto) {          // show parts [0..upto]; upto = Infinity for all
+      const b = S.byId[id]; if (!b || !b.parts) return;
+      // anything before this block that is still held: show it whole
+      for (const o of S.blocks) { if (o === b) break; if (o.parts && o.shown < o.parts.length) S.reveal(o.id, Infinity); }
+      const n = Math.min(b.parts.length, upto === Infinity ? b.parts.length : upto + 1);
+      if (n <= b.shown) return;
+      b.shown = n;
+      b.el.classList.remove('held');
+      b.el.querySelectorAll('.part').forEach(s => { if (+s.dataset.i < n) s.classList.remove('wait'); });
+      S.mark();
+      if (opts.onReveal) opts.onReveal(b);
+    };
+    S.releaseStale = function (ms) {
+      const now = Date.now();
+      for (const b of S.blocks) if (b.parts && b.shown < b.parts.length && b.heldAt && now - b.heldAt > ms) S.reveal(b.id, Infinity);
+    };
+    S.mark = function () {                    // dim older narration, highlight the newest question
+      let lastDm = null;
+      for (const b of S.blocks) if ((b.kind === 'dm' || b.kind === 'npc') && b.shown > 0) lastDm = b;
+      for (const b of S.blocks) { b.el.classList.toggle('old', !!lastDm && S.blocks.indexOf(b) < S.blocks.indexOf(lastDm) - 2); }
+      el.querySelectorAll('.last-q').forEach(x => x.classList.remove('last-q'));
+      if (lastDm && lastDm.shown === lastDm.parts.length && /\?\s*["”’]?\s*$/.test(lastDm.parts[lastDm.parts.length - 1])) {
+        const sp = lastDm.el.querySelector('.part[data-i="' + (lastDm.parts.length - 1) + '"]');
+        if (sp) sp.classList.add('last-q');
+      }
+      if (opts.scroller) requestAnimationFrame(() => { opts.scroller.scrollTop = opts.scroller.scrollHeight; });
+    };
+    S.clear = function () { S.blocks = []; S.byId = {}; el.innerHTML = ''; };
+    return S;
+  };
+
+  /* Server stream with auto-reconnect. */
+  T.stream = function (character, onMsg) {
+    let es, delay = 1000;
+    function go() {
+      es = new EventSource('/stream' + (character ? '?character=' + encodeURIComponent(character) : ''));
+      es.onopen = () => { delay = 1000; };
+      es.onmessage = (e) => { let p; try { p = JSON.parse(e.data); } catch (_) { return; } try { onMsg(p); } catch (err) { console.error(err); } };
+      es.onerror = () => { es.close(); setTimeout(go, delay); delay = Math.min(delay * 1.5, 4000); };
+    }
+    go();
+  };
+  T.mapStream = function (onSnap) {
+    let es;
+    function go() {
+      es = new EventSource('/map/stream');
+      es.onmessage = (e) => { try { onSnap(JSON.parse(e.data)); } catch (_) {} };
+      es.onerror = () => { es.close(); setTimeout(go, 3000); };
+    }
+    go();
+  };
+  return T;
+})();
+</script>

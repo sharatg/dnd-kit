@@ -1,0 +1,21 @@
+# never commit keys, tokens, games or transcripts
+.venv/
+__pycache__/
+._*
+.DS_Store
+*.pem
+*.key
+*.token
+.token
+.env*
+console-pin
+invites.json
+voice-engine*
+/home/dnd/
+/cloud/recovered/
+transcripts/
+*.jsonl
+*.zip
+*.wav
+*.mp3
+*.pdf

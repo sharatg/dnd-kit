@@ -1,0 +1,39 @@
+# XcodeGen spec: `brew install xcodegen && xcodegen` in this folder makes DnDTable.xcodeproj
+name: DnDTable
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  DnDTable:
+    type: application
+    platform: iOS
+    sources:
+      - DnDTable
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.dndtable   # change "example" to something unique to you
+        TARGETED_DEVICE_FAMILY: "2"                       # iPad
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: DnDTable/Info.plist
+      properties:
+        CFBundleDisplayName: Table
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSMicrophoneUsageDescription: Hold to talk sends what you say to the Dungeon Master as your move.
+        NSSpeechRecognitionUsageDescription: Turns what you say into your move's text.
+        NSLocalNetworkUsageDescription: Connects to the game running on your home network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoadsInWebContent: true

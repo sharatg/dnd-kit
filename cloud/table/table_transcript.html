@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transcript</title>
+<style>:root{color-scheme:light dark}body{font:17px/1.55 Georgia,serif;max-width:760px;margin:0 auto;padding:20px 16px;background:Canvas;color:CanvasText}
+form{display:flex;gap:8px;flex-wrap:wrap;font-family:system-ui;margin-bottom:20px}input,select,button,a.b{font:15px system-ui;padding:9px 12px}h2{font:600 18px system-ui;margin:32px 0 8px;border-bottom:1px solid GrayText}
+.player,.dice,.award{font:15px system-ui;opacity:.8}p{margin:0 0 .8em}</style></head><body>
+<form><select name="campaign" aria-label="Campaign">{% for c in camps %}<option{% if c == camp %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+<input name="q" value="{{ q }}" placeholder="Search" aria-label="Search"><button>Show</button>
+<a class="b" href="/transcript?campaign={{ camp|urlencode }}&amp;q={{ q|urlencode }}&amp;download=1">Download</a> <a class="b" href="/console">Console</a></form>
+{% if total > rows|length %}<p>Showing the last {{ rows|length }} of {{ total }} lines. Download has them all.</p>{% endif %}
+{% for r in rows %}{% if r.kind == 'session' %}<h2>{{ day(r.at) }}</h2>{% else %}<p class="{{ r.kind }}">{{ line(r) }}</p>{% endif %}{% else %}<p>Nothing here yet.</p>{% endfor %}
+</body></html>
