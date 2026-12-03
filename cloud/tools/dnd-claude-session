@@ -1,0 +1,15 @@
+#!/bin/bash
+# Holds the owner's Claude sign-in in memory while their SSH session is open. First line of stdin = the token.
+# Installed on the server as /usr/local/bin/dnd-claude-session (root, run through sudo by dnd-play).
+[ "$(id -u)" = 0 ] || exit 1
+IFS= read -r T || exit 1
+case "$T" in sk-ant-*) ;; *) echo "That does not look like a Claude token."; exit 1;; esac
+install -d -o dm -g dm -m 700 /run/dnd-dm
+TMP=$(mktemp /run/dnd-dm/.oauth.XXXXXX); printf "%s" "$T" > "$TMP"; unset T
+chown dm:dm "$TMP"; chmod 600 "$TMP"; INO=$(stat -c %i "$TMP"); mv -f "$TMP" /run/dnd-dm/oauth
+# On exit, only remove the sign-in if it is still ours: after a reconnect a newer session owns it.
+cleanup() { [ "$(stat -c %i /run/dnd-dm/oauth 2>/dev/null)" = "$INO" ] && rm -f /run/dnd-dm/oauth && echo "Claude sign-in removed from the server."; }
+trap cleanup EXIT; trap "exit 0" HUP TERM INT PIPE
+echo "Claude sign-in loaded (memory only). Console PIN: $(cat /srv/dnd/.config/claude-dnd/console-pin)"
+echo "Open http://localhost:5101/console   Leave this window open while you play; closing it signs the DM out."
+cat >/dev/null

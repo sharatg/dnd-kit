@@ -64,7 +64,7 @@
   <nav aria-label="Console">
     <span class="brand">Game console</span>
     <button type="button" id="nav-setup" aria-current="page">Set up the game</button>
-    <button type="button" id="nav-lobby">Invite &amp; players</button>
+    <button type="button" id="nav-lobby">Players &amp; invites</button>
     <button type="button" id="nav-pics">Pictures</button>
     <span class="k">Screens</span>
     <div class="links">
@@ -77,14 +77,14 @@
 
   <main id="setup">
     <h1>Set up tonight's game</h1>
-    <p class="lead">Choose how the game should feel. Press <b>Start game</b> to get the code for the iPads and TV. You can change most of this later.</p>
+    <p class="lead">Choose how the game should feel. Press <b>Start game</b>, then send each person their invite link. You can change most of this later.</p>
 
     <section class="grp"><h2>The game</h2>
       <div class="f"><span class="lbl">Campaign</span><div class="seg" data-key="campaign_mode">
         <button type="button" data-v="continue">Continue a campaign<small>pick up where you left off</small></button>
         <button type="button" data-v="new">Start a new campaign<small>a brand-new world and heroes</small></button></div></div>
       <div id="mode-continue">
-        <div class="f"><label for="f-camp">Which campaign</label><select id="f-camp"></select></div>
+        <div class="f"><label for="f-camp">Which campaign</label><select id="f-camp"></select> <button type="button" class="btn small danger" id="f-campdel">Delete this campaign</button></div>
         <div class="f"><span class="lbl">Heroes at the table</span><div class="seg" id="f-heroes"></div></div>
       </div>
       <div id="mode-new" hidden>
@@ -102,11 +102,21 @@
           <span class="hint">A PDF, Word, Markdown or text adventure. The DM reads it and runs the campaign from it. Leave it out to make one up.</span></div>
         <div class="f"><label for="f-idea" id="idealbl">The idea</label><textarea id="f-idea" rows="3" maxlength="600" placeholder="Pirates on a flying ship hunting a lost treasure island. Lots of silly animals." style="width:100%;max-width:620px;border-radius:10px;border:1px solid var(--line2);background:var(--bg);color:var(--ink);font:500 16px var(--sans);padding:10px 12px;resize:vertical"></textarea>
           <span class="hint">A sentence or two is plenty. Leave it empty and the DM will ask the players what they want.</span></div>
-        <div class="f"><label for="f-player">Players tonight</label><div style="display:flex;flex-direction:column;gap:10px;max-width:620px">
-          <div style="display:flex;gap:10px"><input type="text" id="f-player" maxlength="40" placeholder="A player's name" autocomplete="off"><button type="button" class="btn small" id="f-addplayer">Add</button></div>
-          <div class="seg" id="f-players"></div></div>
-          <span class="hint">Each player picks their name on their iPad. The DM helps everyone make a hero at the table.</span></div>
+        <p class="hint">You add the players after pressing Start game, under Players &amp; invites.</p>
       </div>
+      <div class="f"><span class="lbl">Reference libraries <span style="font-weight:500;color:var(--mute)">(optional)</span></span>
+        <div style="display:flex;flex-direction:column;gap:10px;max-width:620px">
+          <div class="seg" id="f-libs"></div>
+          <div id="libfiles" style="color:var(--ink2);font-size:14px"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input type="text" id="f-libname" maxlength="60" placeholder="Library name, e.g. My Homebrew World" style="flex:1;min-width:200px">
+            <label class="btn small" for="f-libfile" style="display:inline-flex;align-items:center;cursor:pointer">Add files…</label>
+            <input type="file" id="f-libfile" multiple accept=".pdf,.docx,.md,.markdown,.txt" style="position:absolute;width:1px;height:1px;opacity:0">
+            <label style="display:inline-flex;gap:6px;align-items:center;color:var(--ink2)"><input type="checkbox" id="f-libsecret"> DM only (secret)</label>
+          </div>
+          <progress id="libprog" max="100" value="0" hidden style="width:100%;height:10px"></progress>
+        </div>
+        <span class="hint">A world, its history, lore or house rules: PDF, Word, Markdown or text, as many files as you like. The table cuts them into short entries with an index, and the DM looks things up as the story needs them. Ticked libraries are used by this game; the same library can serve many games. Tick "DM only" for secrets the players must discover. With no module, the DM builds the campaign from the library's world.</span></div>
       <div class="f"><label for="f-name">Tonight's game name</label><input type="text" id="f-name" placeholder="Friday night adventure"></div>
     </section>
 
@@ -161,7 +171,7 @@
     <section class="grp"><h2>Pictures</h2>
       <div class="f"><label for="f-key">OpenAI API key</label><div style="display:flex;gap:10px;align-items:center;max-width:620px"><input type="password" id="f-key" autocomplete="off" placeholder="sk-…"><button type="button" class="btn small" id="f-keysave">Save key</button></div>
         <span class="hint" id="keystate">Used for pictures and the OpenAI voice. Stored only on this computer.</span></div>
-      <div class="f"><label for="f-imodel">Image model</label><input type="text" id="f-imodel" placeholder="chatgpt-image-latest"></div>
+      <div class="f"><label for="f-imodel">Image model</label><input type="text" id="f-imodel" placeholder="gpt-image-2"></div>
       <div class="f"><span class="lbl">Picture style</span><div class="seg" id="f-stylepre">
         <button type="button" data-v="Storybook watercolor illustration, soft ink outlines, warm light, painted paper texture, friendly and expressive faces">Storybook<small>watercolor</small></button>
         <button type="button" data-v="Japanese ukiyo-e woodblock print, bold outlines, flat color, washi paper texture, Edo period details">Woodblock<small>ukiyo-e</small></button>
@@ -175,7 +185,7 @@
         <button type="button" data-v="low">Low<small>about 1¢ each</small></button>
         <button type="button" data-v="medium">Medium<small>3¢ portrait, 5¢ scene</small></button>
         <button type="button" data-v="high">High<small>13¢ portrait, 20¢ scene</small></button></div>
-        <span class="hint">Prices are for chatgpt-image-latest.</span></div>
+        <span class="hint">Prices are for gpt-image-2.</span></div>
       <div class="f"><span class="lbl">OpenAI cost so far</span><span data-spend></span></div>
       <div class="f"><label for="f-ccap">Claude (DM) limit per game ($)</label><input type="text" inputmode="decimal" id="f-ccap">
         <span class="hint" data-cspend></span></div>
@@ -207,12 +217,12 @@
     <p data-spend style="margin:0 0 12px;color:var(--mute);font-size:14px"></p>
     <div id="notices" role="status" aria-live="polite"></div>
     <h1 id="l-title">Game is live</h1>
-    <p class="lead" id="l-lead">Put the code on the TV. Each iPad goes to the address, types the code and picks a hero.</p>
+    <p class="lead" id="l-lead">Make a link for each person, and one for the TV. They open it and press Come in: they go straight to their own seat. These links work for this campaign only, until you delete them.</p>
     <div class="lobby">
-      <section class="grp invite"><h2>Invites</h2>
+      <section class="grp invite"><h2>Players and TV for this game</h2>
         <span class="addr" id="l-addr"></span><span id="l-code" hidden></span>
         <form id="inv-f" class="row"><input type="text" id="inv-n" placeholder="Name" aria-label="Name" maxlength="40" style="width:150px">
-          <select id="inv-r" aria-label="Role"><option value="player">Player</option><option value="tv">TV screen</option></select><button class="btn">Make a link</button></form>
+          <select id="inv-r" aria-label="Role"><option value="player">Player</option><option value="tv">TV screen</option></select><button class="btn">Add and make a link</button></form>
         <input type="text" id="inv-link" readonly hidden aria-label="Invite link" style="width:100%"><span id="inv-msg" role="status"></span>
         <div id="inv-list" style="width:100%;text-align:left"></div>
         <div class="row" hidden>
@@ -297,7 +307,7 @@
     $('lobby').hidden = view !== 'lobby'; $('bar-lobby').hidden = view !== 'lobby';
     $('nav-setup').toggleAttribute('aria-current', view === 'setup'); if (view === 'setup') $('nav-setup').setAttribute('aria-current', 'page');
     $('nav-lobby').toggleAttribute('aria-current', view === 'lobby'); if (view === 'lobby') $('nav-lobby').setAttribute('aria-current', 'page');
-    $('b-start').textContent = G.status === 'live' ? 'Save and go to invite' : 'Start game';
+    $('b-start').textContent = G.status === 'live' ? 'Save and go to players' : 'Start game';
   }
   $('nav-setup').onclick = () => show('setup');
   $('nav-lobby').onclick = () => { if (G.status === 'live' || G.status === 'ending') show('lobby'); else toast('Press Start game first.'); };
@@ -366,9 +376,8 @@
     $('r-warn').hidden = form.rating !== 'r';
     const isNew = form.campaign_mode === 'new';
     $('mode-new').hidden = !isNew; $('mode-continue').hidden = isNew;
-    $('f-players').innerHTML = (form.players || []).map(n => '<button type="button" class="chipbtn" aria-pressed="true" data-p="' + T.esc(n) + '" aria-label="Remove ' + T.esc(n) + '">' + T.esc(n) + ' ✕</button>').join('') || '<span style="color:var(--mute)">No players yet.</span>';
     const hs = heroesFor(form.campaign);
-    $('f-heroes').innerHTML = hs.length ? hs.map(h => '<button type="button" class="chipbtn" data-h="' + T.esc(h) + '" aria-pressed="' + (form.heroes || []).includes(h) + '">' + T.esc(h) + '</button>').join('') : '<span style="color:var(--mute)">No hero sheets found for this campaign.</span>';
+    $('f-heroes').innerHTML = hs.length ? hs.map(h => '<button type="button" class="chipbtn" data-h="' + T.esc(h) + '" aria-pressed="' + (form.heroes || []).includes(h) + '">' + T.esc(h) + '</button>').join('') : '<span style="color:var(--mute)">No heroes yet. Players make theirs with the DM after they join.</span>';
   }
   $('f-heroes').onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -401,16 +410,53 @@
     x.onerror = () => { $('modprog').hidden = true; toast('Upload failed. Is this computer on the home Wi-Fi?'); showModule(G.module); };
     x.send(fd);
   };
-  $('f-modremove').onclick = async () => { await T.post('/game/module/remove'); G.module = null; showModule(null); };
-  function addPlayer() {
-    const n = $('f-player').value.trim(); if (!n) return;
-    form.players = form.players || [];
-    if (!form.players.some(x => x.toLowerCase() === n.toLowerCase())) form.players.push(n);
-    $('f-player').value = ''; $('f-player').focus(); paint();
+  function paintLibs() {
+    const L = G.library_list || [], on = form.libraries || [];
+    $('f-libs').innerHTML = L.length ? L.map(l => '<button type="button" class="chipbtn" data-l="' + T.esc(l.id) + '" aria-pressed="' + on.includes(l.id) + '">' + T.esc(l.name) + '<small> · ' + l.entries + ' entries</small></button>').join('') : '<span style="color:var(--mute)">No libraries yet.</span>';
+    if (!G.module && on.length) $('f-idea').placeholder = 'An epic campaign across this world. The heroes start at level 1.';
+    else if (!G.module) $('f-idea').placeholder = 'Pirates on a flying ship hunting a lost treasure island. Lots of silly animals.';
+    $('libfiles').innerHTML = L.filter(l => on.includes(l.id)).map(l => '<div><b>' + T.esc(l.name) + '</b>: ' + l.files.map(f => T.esc(f.name) + (f.secret ? ' (DM only)' : '') + ' <a href="#" style="color:var(--ink2)" data-lf="' + T.esc(f.name) + '" data-lid="' + T.esc(l.id) + '">remove</a>').join(' · ') + ' · <a href="#" data-ldel="' + T.esc(l.id) + '" style="color:var(--red,#b33)">delete library</a></div>').join('');
   }
-  $('f-addplayer').onclick = addPlayer;
-  $('f-player').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addPlayer(); } });
-  $('f-players').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; form.players = (form.players || []).filter(x => x !== b.dataset.p); paint(); };
+  $('f-libs').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const s = new Set(form.libraries || []); s.has(b.dataset.l) ? s.delete(b.dataset.l) : s.add(b.dataset.l);
+    form.libraries = [...s]; const l = (G.library_list || []).find(x => x.id === b.dataset.l); if (l && s.has(l.id)) $('f-libname').value = l.name; paintLibs();
+  };
+  $('libfiles').onclick = async (e) => {
+    const a = e.target.closest('a'); if (!a) return; e.preventDefault();
+    const id = a.dataset.lid || a.dataset.ldel, file = a.dataset.lf || '';
+    if (!confirm(file ? 'Remove ' + file + ' from this library?' : 'Delete this whole library? Games that used it lose it.')) return;
+    const r = await T.post('/library/remove', { id, file });
+    if (!r.ok) { toast(r.error || 'Could not remove it.'); return; }
+    G.library_list = r.libraries; form.libraries = r.chosen; paintLibs();
+  };
+  $('f-libfile').onchange = () => {
+    const fl = [...$('f-libfile').files]; if (!fl.length) return;
+    const name = $('f-libname').value.trim(); if (!name) { toast('Name the library first.'); $('f-libfile').value = ''; return; }
+    const bad = fl.find(f => !/\.(pdf|docx|md|markdown|txt)$/i.test(f.name)); if (bad) { toast(bad.name + ': use PDF, Word, Markdown or text.'); $('f-libfile').value = ''; return; }
+    const fd = new FormData(); fd.append('name', name); fd.append('use', '1'); fd.append('secret', $('f-libsecret').checked ? '1' : '0'); fl.forEach(f => fd.append('files', f));
+    const x = new XMLHttpRequest(); x.open('POST', '/library/upload');
+    x.setRequestHeader('X-DND-Token', T.token); x.setRequestHeader('X-DND-Device', T.device);
+    $('libprog').hidden = false; $('libprog').value = 0;
+    x.upload.onprogress = (e) => { if (e.lengthComputable) $('libprog').value = Math.round(e.loaded / e.total * 100); };
+    x.onload = () => {
+      $('libprog').hidden = true; $('f-libfile').value = ''; $('f-libsecret').checked = false;
+      let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {}
+      if (x.status !== 200 || !j.ok) { toast(j.error || 'Upload failed (' + x.status + ')'); return; }
+      G.library_list = j.libraries; form.libraries = j.chosen; paintLibs();
+      toast(name + ': ' + j.entries + ' entries, ' + j.words.toLocaleString() + ' words');
+    };
+    x.onerror = () => { $('libprog').hidden = true; toast('Upload failed.'); };
+    x.send(fd);
+  };
+  $('f-modremove').onclick = async () => { await T.post('/game/module/remove'); G.module = null; showModule(null); };
+  $('f-campdel').onclick = async () => {
+    const id = $('f-camp').value; if (!id) return;
+    if (!confirm('Delete the campaign "' + id + '", with its heroes, story and transcript?')) return;
+    const j = await T.post('/game/campaign/delete', { campaign: id });
+    if (!j.ok) { toast(j.error || 'Could not delete it'); return; }
+    toast('Deleted ' + id); G = await T.get('/game?admin=1'); G.heroes = []; if (G.campaign === id) G.campaign = ''; fill(G);
+  };
   $('f-camp').onchange = () => { form.campaign = $('f-camp').value; form.heroes = heroesFor(form.campaign).slice(); paint(); };
 
   function paintStyle() {
@@ -448,9 +494,9 @@
   }
   function fill(g) {
     G = g; paintSpend();
-    form = { name: g.name, campaign: g.campaign, campaign_mode: g.campaign_mode || 'continue', players: g.players || [], new_name: g.new_name, new_idea: g.new_idea, tone: g.tone, rating: g.rating, difficulty: g.difficulty, permissiveness: g.permissiveness,
-      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', dm_memory: g.dm_memory || 'fresh', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', hear_engine: g.hear_engine || 'device' };
-    showModule(g.module);
+    form = { name: g.name, campaign: g.campaign, campaign_mode: g.campaign_mode || 'continue', new_name: g.new_name, new_idea: g.new_idea, tone: g.tone, rating: g.rating, difficulty: g.difficulty, permissiveness: g.permissiveness,
+      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', dm_memory: g.dm_memory || 'fresh', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', hear_engine: g.hear_engine || 'device', libraries: g.libraries || [] };
+    showModule(g.module); paintLibs();
     $('f-name').value = g.name || ''; $('f-newname').value = g.new_name || ''; $('f-idea').value = g.new_idea || '';
     if (!(g.campaigns || []).length) form.campaign_mode = 'new';
     const cs = $('f-camp'); cs.innerHTML = '';
@@ -461,7 +507,7 @@
     fillVoices();
     $('f-ccap').value = g.claude_cap === undefined ? 15 : g.claude_cap;
     $('f-cap').value = g.spend_cap === undefined ? 10 : g.spend_cap;
-    $('f-imodel').value = g.image_model || 'chatgpt-image-latest';
+    $('f-imodel').value = g.image_model || 'gpt-image-2';
     $('f-style').value = g.image_style || ''; paintStyle();
     $('keystate').textContent = g.openai_key ? 'Key saved (' + g.openai_key.replace('set, ', '') + '). Type a new one to replace it, or save an empty box to remove it.' : 'Used for pictures and the OpenAI voice. Stored only on this computer.';
     paint();
@@ -482,14 +528,12 @@
   $('b-start').onclick = async () => {
     const f = collect();
     if (f.campaign_mode === 'new') {
-      if ($('f-player').value.trim()) { addPlayer(); f.players = form.players; }
       if (!f.new_name) { toast('Give the new campaign a name.'); $('f-newname').focus(); return; }
-      if (!(f.players || []).length) { toast('Add at least one player.'); $('f-player').focus(); return; }
-    } else if (!(f.heroes || []).length) { toast('Pick at least one hero.'); return; }
+    }
     if (f.campaign_mode === 'new' && G.status === 'live' && G.campaign_mode !== 'new' && !confirm('This clears the story and party on the TV and iPads to make room for the new campaign. Your saved campaigns are not touched. Go ahead?')) return;
     const j = await T.post('/game/start', f);
     if (!j.ok) { toast(j.error || ('Could not start (' + j._status + ')')); return; }
-    await load(false); show('lobby');
+    $('inv-link').hidden = true; $('inv-msg').textContent = ''; await load(false); show('lobby'); drawInvites();
   };
   $('f-sample').onclick = async () => { await save(true); T.post('/game/tv', { cmd: 'test_sound' }); toast(G.tv_online ? 'Playing on the TV' : 'No TV has joined yet'); };
   $('f-keysave').onclick = async () => {
@@ -510,7 +554,7 @@
       return;
     }
     if (G.status !== 'live') return;
-    $('l-lead').textContent = 'Put the code on the TV. Each iPad goes to the address, types the code and picks a hero.';
+    $('l-lead').textContent = 'Make a link for each person, and one for the TV. They open it and press Come in: they go straight to their own seat. These links work for this campaign only, until you delete them.';
     $('b-end').disabled = false; $('b-edit').disabled = false;
     $('l-title').textContent = (G.name || 'Game') + ' is live';
     $('l-addr').textContent = G.join_host || location.host;
@@ -518,13 +562,13 @@
     const devs = (G.devices || []);
     $('l-devs').innerHTML = devs.length ? devs.map(d => {
       const who = d.seat === 'tv' ? 'TV screen' : (d.heroes || []).join(' + ');
-      const meta = (d.online ? 'connected' : 'last seen ' + Math.round(d.ago / 60) + ' min ago') + ' · ' + d.ip + (d.seat === 'tv' ? (d.voice ? ' · sound on' : ' · sound not turned on yet') : '');
+      const meta = (d.online ? 'connected' : 'last seen ' + Math.round(d.ago / 60) + ' min ago') + (d.seat === 'tv' ? (d.voice ? ' · sound on' : ' · sound not turned on yet') : '');
       const btns = (d.seat === 'tv' ? '<button type="button" class="btn small" data-act="test">Test sound</button>' : '') +
-        '<button type="button" class="btn small danger" data-act="kick" data-id="' + T.esc(d.id) + '">Remove</button>';
+        '';      // people are removed with Delete in the list beside this
       return '<div class="dev"><span class="dot' + (d.online ? ' on' : '') + '"></span><span><span class="who">' + T.esc(who) + '</span><br><span class="meta">' + T.esc(meta) + '</span></span><span class="sp">' + btns + '</span></div>';
     }).join('') : '<p class="missing">Nobody yet.</p>';
     const seated = (G.seated || []).map(s => s.toLowerCase());
-    const missing = (G.seats || G.heroes || []).filter(h => !seated.includes(h.toLowerCase()));
+    const missing = (G.waiting || []);
     $('l-missing').innerHTML = (G.tv_online ? '' : '<p class="missing">Waiting for the TV…</p>') + missing.map(h => '<p class="missing">Waiting for ' + T.esc(h) + '…</p>').join('');
     renderHost();
     renderGuidance();
@@ -533,11 +577,12 @@
     $('b-begin').textContent = G.begun ? 'Story has begun' : 'Begin the story';
     $('b-begin').disabled = !!G.begun;
     $('lobbynote').textContent = G.begun ? 'Players can keep joining with the same code.' : (missing.length ? 'You can begin before everyone joins.' : 'Everyone is here.');
-    $('l-sum').innerHTML = [['Campaign', G.campaign], ['Heroes', (G.heroes || []).join(', ')], ['Tone', LABEL.tone[G.tone]], ['Rating', LABEL.rating[G.rating]],
+    $('l-sum').innerHTML = [['Campaign', G.campaign], ['Heroes', (G.heroes || []).join(', ') || 'made at the table'], ['Tone', LABEL.tone[G.tone]], ['Rating', LABEL.rating[G.rating]],
       ['Difficulty', LABEL.difficulty[G.difficulty]], ['Wild ideas', LABEL.permissiveness[G.permissiveness]], ['Dice', LABEL.dice[G.dice]],
       ['Narrator', (G.voice || 'default') + (G.narrate_tv ? ', reads aloud on the TV' : ', silent')]]
       .map(([k, v]) => '<span>' + k + '</span><span>' + T.esc(v || '—') + '</span>').join('');
     if (G.campaign_mode === 'new') $('l-sum').innerHTML = '<span>New campaign</span><span>' + T.esc(G.new_name || G.campaign) + '</span>' + (G.module ? '<span>Module</span><span>' + T.esc(G.module.name) + ' (the DM reads it first, which takes a few minutes)</span>' : '') + '<span>' + (G.module ? 'Extra wishes' : 'The idea') + '</span><span>' + T.esc(G.new_idea || (G.module ? 'none' : 'the players decide')) + '</span><span>Players</span><span>' + T.esc((G.players || []).join(', ')) + '</span>' + $('l-sum').innerHTML.replace(/<span>Campaign<\/span><span>[^<]*<\/span><span>Heroes<\/span><span>[^<]*<\/span>/, '');
+    if ((G.libraries || []).length) $('l-sum').innerHTML += '<span>Libraries</span><span>' + T.esc((G.library_list || []).filter(l => G.libraries.includes(l.id)).map(l => l.name).join(', ')) + '</span>';
   }
   function renderHost(h) {
     h = h || G.host || { state: 'off' };
@@ -588,8 +633,8 @@
   async function drawInvites() {
     const j = await T.get('/invites').catch(() => ({})); if (!j.ok) return;
     $('inv-list').innerHTML = j.invites.map(i => '<div style="display:flex;gap:8px;align-items:center;padding:6px 0"><span style="flex:1">' + T.esc(i.name) + ' · ' + (i.role === 'tv' ? 'TV' : 'player') + ' · ' +
-      (i.revoked ? 'removed' : i.devices + ' device(s)') + '</span><button type="button" class="btn small" data-op="relink" data-id="' + i.id + '">New link</button>' +
-      (i.revoked ? '' : '<button type="button" class="btn small danger" data-op="revoke" data-id="' + i.id + '">Remove</button>') + '</div>').join('');
+      (i.revoked ? 'switched off' : i.devices + ' device(s)') + '</span><button type="button" class="btn small" data-op="relink" data-id="' + i.id + '">New link</button>' +
+      '<button type="button" class="btn small danger" data-op="delete" data-id="' + i.id + '" data-name="' + T.esc(i.name) + '">Delete</button></div>').join('');
   }
   function showLink(j) {
     $('inv-link').hidden = !j.link; $('inv-link').value = j.link || '';
@@ -597,7 +642,7 @@
     if (j.link) $('inv-link').select(); drawInvites();
   }
   $('inv-f').onsubmit = async (e) => { e.preventDefault(); showLink(await T.post('/invites', { op: 'add', name: $('inv-n').value, role: $('inv-r').value })); $('inv-n').value = ''; };
-  $('inv-list').onclick = async (e) => { const b = e.target.closest('[data-op]'); if (!b) return; showLink(await T.post('/invites', { op: b.dataset.op, id: b.dataset.id })); };
+  $('inv-list').onclick = async (e) => { const b = e.target.closest('[data-op]'); if (!b) return; if (b.dataset.op === 'delete' && !confirm('Delete the invite for ' + b.dataset.name + '? They leave this game, and their link and devices stop working.')) return; showLink(await T.post('/invites', { op: b.dataset.op, id: b.dataset.id })); };
   drawInvites(); setInterval(drawInvites, 15000);
   $('l-show').onclick = () => { T.post('/game/tv', { cmd: 'show_code' }); toast('Code is on the TV for a minute'); };
   $('l-newcode').onclick = async () => { if (!confirm('Make a new code? Devices already joined stay joined.')) return; await T.post('/game/newcode'); load(false); };
@@ -619,7 +664,7 @@
     if (j.saving) { toast('Saving. The game ends by itself when the DM is done.'); await load(false); }
     else { toast('Ended (nothing to save).'); await load(false); show('setup'); }
   };
-  $('b-begin').onclick = async () => { T.post('/game/tv', { cmd: 'hide_code' }); await T.post('/game/begin'); load(false); toast('Told the DM to begin'); };
+  $('b-begin').onclick = async () => { T.post('/game/tv', { cmd: 'hide_code' }); const bj = await T.post('/game/begin'); if (!bj.ok) { toast(bj.error || 'Could not begin'); return; } load(false); toast('Told the DM to begin'); };
 
   load(true);
   setInterval(() => { if (!$('lobby').hidden) load(false); }, 4000);

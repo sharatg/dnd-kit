@@ -57,7 +57,10 @@ window.T = (function () {
     T.device = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
     localStorage.setItem('dnd_device_id', T.device);
   }
-  T.headers = () => ({ 'Content-Type': 'application/json', 'X-DND-Token': T.token, 'X-DND-Device': T.device });
+  // One browser can be the TV and a player at once (two tabs), so each keeps its own seat and sign-in.
+  T.as = location.pathname === '/tv' ? 'tv' : location.pathname === '/play' ? 'player' : (new URLSearchParams(location.search).get('as') || '');
+  T.seatKey = 'dnd_table_seat' + (T.token === 'invite' && T.as === 'tv' ? '_tv' : '');
+  T.headers = () => Object.assign({ 'Content-Type': 'application/json', 'X-DND-Token': T.token, 'X-DND-Device': T.device }, T.as ? { 'X-DND-As': T.as } : {});
   T.post = (url, body) => fetch(url, { method: 'POST', headers: T.headers(), body: JSON.stringify(body || {}) })
     .then(async r => { let j = {}; try { j = await r.json(); } catch (_) {} j._status = r.status; if (!r.ok && j.ok === undefined) j.ok = false; return j; })
     .catch(() => ({ ok: false, _status: 0 }));
@@ -66,9 +69,9 @@ window.T = (function () {
   T.md = (s) => T.esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>');
   T.theme = (t) => { document.documentElement.dataset.theme = t; localStorage.setItem('dnd_table_theme', t); };
   T.theme(localStorage.getItem('dnd_table_theme') || 'dark');
-  T.seat = () => { try { return JSON.parse(localStorage.getItem('dnd_table_seat') || 'null'); } catch (_) { return null; } };
+  T.seat = () => { try { return JSON.parse(localStorage.getItem(T.seatKey) || 'null'); } catch (_) { return null; } };
   T.gen = () => { const s = T.seat(); return (s && s.gen) || 0; };
-  T.leave = () => { localStorage.removeItem('dnd_table_seat'); T.post('/game/bye', { device: T.device }); location.href = '/'; };
+  T.leave = () => { localStorage.removeItem(T.seatKey); T.post('/game/bye', { device: T.device }); location.href = T.token === 'invite' && T.as ? '/?as=' + T.as : '/'; };
   T.hp = (p) => {
     const hp = p.hp || {}; const cur = +hp.current || 0, max = +hp.max || 1;
     const f = Math.max(0, Math.min(1, cur / max));
@@ -217,12 +220,16 @@ window.T = (function () {
 
   /* Server stream with auto-reconnect. */
   T.stream = function (character, onMsg) {
-    let es, delay = 1000;
+    let es, delay = 1000, heard = Date.now(), timer = 0;
+    // The table sends a heartbeat every 10 s. A feed that goes quiet is dead: open a new one.
+    setInterval(() => { if (Date.now() - heard > 24000) { heard = Date.now(); try { es.close(); } catch (_) {} clearTimeout(timer); go(); } }, 2000);
     function go() {
       es = new EventSource('/stream' + (character ? '?character=' + encodeURIComponent(character) : ''));
+      const opened = Date.now(), mine = es;
+      setTimeout(() => { if (es === mine && heard < opened) heard = 0; }, 7000);      // nothing at all after opening
       es.onopen = () => { delay = 1000; };
-      es.onmessage = (e) => { let p; try { p = JSON.parse(e.data); } catch (_) { return; } try { onMsg(p); } catch (err) { console.error(err); } };
-      es.onerror = () => { es.close(); setTimeout(go, delay); delay = Math.min(delay * 1.5, 4000); };
+      es.onmessage = (e) => { heard = Date.now(); let p; try { p = JSON.parse(e.data); } catch (_) { return; } if (p.hb) return; try { onMsg(p); } catch (err) { console.error(err); } };
+      es.onerror = () => { if (es !== mine) return; es.close(); heard = Date.now(); clearTimeout(timer); timer = setTimeout(go, delay); delay = Math.min(delay * 1.5, 4000); };
     }
     go();
   };
@@ -234,6 +241,11 @@ window.T = (function () {
       es.onerror = () => { es.close(); setTimeout(go, 3000); };
     }
     go();
+    // Backup: if the live feed is quiet or blocked (proxies, too many open feeds), ask now and then.
+    let lastFeed = 0;
+    const wrapped = onSnap; onSnap = (snap) => { lastFeed = Date.now(); wrapped(snap); };
+    const ask = () => fetch('/map/state', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && typeof j === 'object' && 'active' in j) wrapped(j); }).catch(() => {});
+    ask(); setInterval(() => { if (Date.now() - lastFeed > 8000) ask(); }, 8000);
   };
   return T;
 })();

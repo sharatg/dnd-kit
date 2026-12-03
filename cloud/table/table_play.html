@@ -32,10 +32,30 @@
   .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .stats span { display: flex; flex-direction: column; align-items: center; padding: 8px 0; border-radius: 10px; background: var(--panel2); }
   .stats small { font-size: 12px; color: var(--mute); } .stats b { font-size: 18px; }
+  .abil { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+  .abil span { display: flex; flex-direction: column; align-items: center; padding: 6px 0; border-radius: 10px; background: var(--panel2); }
+  .abil small { font-size: 11px; color: var(--mute); letter-spacing: .04em; } .abil b { font-size: 17px; } .abil i { font-style: normal; font-size: 12px; color: var(--ink2); }
   .conds { display: flex; flex-wrap: wrap; gap: 6px; } .conds span { font-size: 13px; padding: 3px 9px; border-radius: 7px; background: var(--redbg); }
-  [role=tablist] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 12px 14px; }
-  [role=tab] { height: 44px; border-radius: 10px; border: 0; background: transparent; font: 600 15px var(--sans); color: var(--ink2); cursor: pointer; }
-  [role=tab][aria-selected="true"] { background: var(--panel2); color: var(--gold2); font-weight: 700; }
+  aside [role=tablist] { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; padding: 12px 14px; }
+  aside [role=tab][hidden] { display: none; }
+  .slots { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 4px 2px 2px; font-size: 14px; color: var(--ink2); }
+  .slots b { letter-spacing: 2px; color: var(--gold2); font-weight: 700; }
+  .sphead { margin: 8px 2px 0; font: 700 13px var(--sans); color: var(--mute); text-transform: uppercase; letter-spacing: .06em; }
+  .spbtn { min-height: 48px; border-radius: 12px; border: 2px solid var(--gold); background: transparent; color: var(--gold2); font: 700 15px var(--sans); cursor: pointer; margin-top: 6px; }
+  #spk { width: min(680px, 94vw); max-height: 92vh; text-align: left; align-items: stretch; gap: 10px; padding: 20px; }
+  #spk-levels { display: flex; flex-wrap: wrap; gap: 6px; }
+  #spk-levels button { height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; color: var(--ink2); font: 600 14px var(--sans); cursor: pointer; }
+  #spk-levels button[aria-pressed=true] { background: var(--panel2); color: var(--gold2); border-color: var(--gold); }
+  #spk-list { overflow-y: auto; min-height: 120px; max-height: 50vh; display: flex; flex-direction: column; gap: 6px; }
+  .spr { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 6px 10px; border-radius: 12px; border: 1px solid var(--line2); background: var(--panel2); }
+  .spr.on { border-color: var(--gold); }
+  .spr label { flex: 1; display: flex; align-items: center; gap: 10px; cursor: pointer; font: 600 15px var(--sans); }
+  .spr input { width: 22px; height: 22px; accent-color: var(--gold); }
+  .spr small { display: block; font-weight: 400; color: var(--mute); font-size: 12px; }
+  .spr .why { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; color: var(--ink2); font: 700 16px var(--sans); cursor: pointer; }
+  #spk-count { font-size: 14px; color: var(--ink2); }
+  aside [role=tab] { height: 44px; border-radius: 10px; border: 0; background: transparent; font: 600 15px var(--sans); color: var(--ink2); cursor: pointer; }
+  aside [role=tab][aria-selected="true"] { background: var(--panel2); color: var(--gold2); font-weight: 700; }
   #pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; }
   .mv { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 52px; padding: 8px 14px; border-radius: 12px;
     border: 1px solid var(--line2); background: var(--panel2); font: 600 15px var(--sans); text-align: left; cursor: pointer; }
@@ -52,6 +72,32 @@
   #where { font-size: 15px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #mapbtn { margin-left: auto; height: 44px; padding: 0 16px; border-radius: 12px; border: 0; background: #2F5E3A; color: #EAFBEF; font: 700 15px var(--sans); cursor: pointer; white-space: nowrap; }
   #mapbtn.pulse { box-shadow: 0 0 0 3px var(--gold); }
+  .story figure.pic { margin: 4px 0 1em; }
+  .story figure.pic img { display: block; width: 100%; max-height: 52vh; object-fit: contain; border-radius: 14px; background: var(--panel2); cursor: zoom-in; }
+  .story figure.pic figcaption { font: 600 13px var(--sans); color: var(--mute); margin-top: 6px; }
+  #bigpic { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center; padding: 16px; cursor: zoom-out; }
+  #bigpic[hidden] { display: none; }
+  #bigpic img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; }
+  .vtabs { display: inline-flex; align-items: center; align-self: center; margin-left: auto; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; flex-shrink: 0; }
+  .vtabs button { display: inline-flex; align-items: center; height: 42px; padding: 0 14px; border: 0; background: transparent; color: var(--ink2); font: 700 15px var(--sans); cursor: pointer; position: relative; white-space: nowrap; }
+  .vtabs button[aria-selected="true"] { background: var(--panel2); color: var(--gold2); }
+  .vtabs button + button { border-left: 1px solid var(--line); }
+  #v-map.battle { background: #7a2318; color: #fff; animation: battle 1.6s ease-in-out infinite; }
+  #v-map.battle.mine { box-shadow: inset 0 0 0 3px var(--gold); }
+  @keyframes battle { 50% { background: #a8321f; } }
+  @media (prefers-reduced-motion: reduce) { #v-map.battle { animation: none; } }
+  .vtabs .dot { position: absolute; top: 7px; right: 6px; width: 8px; height: 8px; border-radius: 4px; background: var(--gold); }
+  .vtabs .dot[hidden] { display: none; }
+  #mapview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #mapview[hidden], #storybox[hidden] { display: none; }
+  #mapview iframe { flex: 1; border: 0; width: 100%; background: #000; }
+  #nomap { margin: auto; max-width: 420px; padding: 24px; text-align: center; color: var(--mute); font-size: 17px; }
+  #nomap h3 { color: var(--ink); font: 700 20px var(--sans); margin: 0 0 8px; }
+  #nomap ol { text-align: left; color: var(--ink2); margin: 12px auto 0; display: inline-block; }
+  #nomap li.now { color: var(--ink); font-weight: 700; }
+  @media (max-width: 560px) { #voicebtn .vl { display: none; } .mhead { gap: 8px; } }
+  #voicebtn { height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--ink2); font: 600 15px var(--sans); cursor: pointer; white-space: nowrap; }
+  #voicebtn[aria-pressed="true"] { background: var(--panel2); color: var(--ink); border-color: var(--gold); }
   #themebtn { height: 44px; width: 44px; border-radius: 12px; border: 1px solid var(--line); background: transparent; cursor: pointer; }
   #storybox { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 26px; }
   #story { font-size: 20px; }
@@ -82,33 +128,75 @@
   #rollbtn:disabled { opacity: .5; }
   .roll .star { font-size: 15px; color: var(--mute); }
   #toast { position: fixed; left: 50%; bottom: 140px; transform: translateX(-50%); padding: 12px 20px; border-radius: 14px; background: var(--panel2); border: 1px solid var(--line2); z-index: 40; font-weight: 600; }
-  @media (max-width: 760px) { #app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } aside { max-height: 42vh; border-right: 0; border-bottom: 1px solid var(--line); } }
+  #foldbtn { display: none; }
+  @media (max-width: 760px) {
+    #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    aside { max-height: 70vh; border-right: 0; border-bottom: 1px solid var(--line); position: relative; overflow-y: auto; }
+    #foldbtn { display: block; position: absolute; right: 8px; top: 6px; width: 44px; height: 44px; border: 0; background: transparent; color: var(--ink2); font: 700 18px var(--sans); cursor: pointer; z-index: 2; }
+    aside .hero { padding: 8px 56px 8px 12px; gap: 6px; }
+    aside .hero .av { width: 38px; height: 38px; border-radius: 19px; font-size: 14px; }
+    aside .hero .nm { font-size: 17px; } aside .hero .hpline { font-size: 13px; }
+    aside:not(.open) #pane, aside:not(.open) [role=tablist], aside:not(.open) #leave, aside:not(.open) #photo, aside:not(.open) .stats, aside:not(.open) .hero > :not(.top):not(.hp):not(.hpline) { display: none !important; }
+    .mhead { height: 48px; padding: 0 12px; } #turnpill { height: 32px; padding: 0 12px; font-size: 14px; } #themebtn, #mapbtn, #voicebtn, .vtabs button { height: 40px; } .vtabs button { padding: 0 10px; font-size: 14px; } #where { display: none; }
+    #storybox { padding: 14px 16px; } #story { font-size: 18px; }
+    .compose { padding: 8px 12px 10px; gap: 8px; } textarea { padding: 9px 12px; }
+    #talk, #send { height: 50px; font-size: 16px; } #send { width: 104px; }
+    .roll { padding: 20px; max-height: 92vh; overflow-y: auto; } .die { width: 116px; height: 116px; font-size: 54px; } .roll h3 { font-size: 24px; } #rollbtn { height: 60px; font-size: 22px; }
+  }
+  @media (max-height: 480px) and (min-width: 561px) {
+    #app { grid-template-columns: minmax(200px, 26vw) minmax(0, 1fr); }
+    .mhead { height: 44px; } #turnpill { height: 30px; font-size: 13px; padding: 0 12px; } #themebtn, #mapbtn, #voicebtn, .vtabs button { height: 36px; }
+    #storybox { padding: 10px 16px; } #story { font-size: 18px; }
+    .compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 6px 12px 8px; gap: 6px 10px; } .compose label { grid-column: 1 / -1; font-size: 13px; }
+    textarea { height: 46px; padding: 10px 12px; font-size: 16px; } #talk { width: 150px; flex: none; } #talk, #send { height: 46px; font-size: 15px; } #send { width: 84px; }
+    .roll { padding: 14px 20px; gap: 8px; max-height: 96vh; overflow-y: auto; } .die { width: 84px; height: 84px; font-size: 40px; } #rollbtn { height: 52px; font-size: 20px; } .roll h3 { font-size: 22px; }
+  }
 </style>
 </head>
 <body>
+<div id="bigpic" hidden role="dialog" aria-label="Picture"><img alt=""></div>
 <div id="app">
   <aside aria-label="Your hero">
+    <button type="button" id="foldbtn" aria-expanded="false" aria-label="Show hero details">▾</button>
     <div id="switch"></div>
     <div class="hero" id="hero"></div>
     <div role="tablist" aria-label="Hero details">
       <button type="button" role="tab" id="t-moves" aria-selected="true" aria-controls="pane">Moves</button>
       <button type="button" role="tab" id="t-bag" aria-selected="false" aria-controls="pane">Bag</button>
+      <button type="button" role="tab" id="t-spells" aria-selected="false" aria-controls="pane" hidden>Spells</button>
       <button type="button" role="tab" id="t-quests" aria-selected="false" aria-controls="pane">Quests</button>
     </div>
     <div id="pane" role="tabpanel"></div>
     <button type="button" id="leave">Change seat</button>
+    <details id="photo" hidden style="margin:0 14px 14px;font-size:14px;color:var(--mute)">
+      <summary style="cursor:pointer;min-height:40px;display:flex;align-items:center;font-weight:600">My photo (optional)</summary>
+      <img id="ph-img" alt="Your photo" hidden style="width:96px;height:96px;object-fit:cover;border-radius:12px;display:block;margin:6px 0">
+      <p style="margin:6px 0">Add a photo of yourself and your hero's pictures will look like you. It is sent to OpenAI to draw them, and only you can see the photo itself here. The pictures show to everyone playing. Use only your own photo; under 18, ask a parent first.</p>
+      <input type="file" id="ph-file" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0">
+      <label for="ph-file" id="ph-add" style="display:inline-flex;align-items:center;height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);font-weight:600;cursor:pointer">Choose a photo</label>
+      <button type="button" id="ph-del" hidden style="height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);background:transparent;font:600 14px var(--sans);cursor:pointer">Delete it</button>
+      <p id="ph-msg" role="status" style="margin:6px 0"></p>
+    </details>
   </aside>
 
   <main>
     <div class="mhead">
       <span id="turnpill">Exploring</span>
       <span id="where"></span>
-      <button type="button" id="mapbtn" hidden>Open map</button>
+      <span class="vtabs" role="tablist" aria-label="View">
+        <button type="button" role="tab" id="v-story" aria-selected="true" aria-controls="storybox">📜 Story<span class="dot" id="storydot" hidden></span></button>
+        <button type="button" role="tab" id="v-map" aria-selected="false" aria-controls="mapview">⚔ Map</button>
+      </span>
+      <button type="button" id="voicebtn" aria-pressed="false" title="Hear the narrator on this screen">🔇 Voice</button>
       <button type="button" id="themebtn" aria-label="Light or dark colors">◐</button>
     </div>
     <div id="storybox" aria-live="polite">
       <div id="story" class="story"></div>
       <div id="voicewait" hidden><i></i>The narrator is about to speak…</div>
+    </div>
+    <div id="mapview" role="tabpanel" aria-labelledby="v-map" hidden>
+      <iframe id="mapinline" title="Battle map" hidden></iframe>
+      <div id="nomap"></div>
     </div>
     <div class="compose">
       <label for="move"><span id="movelabel">Your move</span><span id="status" role="status"></span></label>
@@ -143,6 +231,20 @@
     <button type="button" id="claimlater" style="width:100%;height:52px;border-radius:16px;border:1px solid var(--line2);background:transparent;font:600 17px var(--sans);cursor:pointer">My hero isn't made yet</button>
   </div>
 </div>
+<div class="scrim" id="spells" hidden>
+  <div class="roll" id="spk" role="dialog" aria-modal="true" aria-labelledby="spk-title">
+    <span class="k" id="spk-kind"></span>
+    <h3 id="spk-title" style="text-align:left;margin:0"></h3>
+    <p id="spk-help" style="margin:0;font-size:14px;line-height:1.45;color:var(--ink2)"></p>
+    <div id="spk-levels" role="group" aria-label="Spell level"></div>
+    <div id="spk-list"></div>
+    <div id="spk-count" role="status"></div>
+    <div style="display:flex;gap:12px">
+      <button type="button" id="spk-close" style="flex:1;height:56px;border-radius:14px;border:2px solid var(--line2);background:var(--panel2);font:700 17px var(--sans);cursor:pointer">Cancel</button>
+      <button type="button" id="spk-done" style="flex:2;height:56px;border-radius:14px;border:0;background:var(--gold);color:#1A130C;font:800 18px var(--sans);cursor:pointer">Add to my move</button>
+    </div>
+  </div>
+</div>
 <div class="scrim" id="info" hidden>
   <div class="roll" role="dialog" aria-modal="true" aria-labelledby="infotitle" style="align-items:stretch;text-align:left;gap:12px">
     <span class="k" id="infokind"></span>
@@ -164,7 +266,7 @@
   if (T.needsToken && !T.token) { location.href = '/?pick=1'; return; }
   const seatHeroes = (qs.get('heroes') || qs.get('char') || '').split(',').map(s => s.trim()).filter(Boolean);
   if (!seatHeroes.length) { location.href = '/?pick=1'; return; }
-  { const prev = T.seat() || {}; localStorage.setItem('dnd_table_seat', JSON.stringify({ seat: 'hero', heroes: seatHeroes, gen: prev.gen || 0 })); }
+  { const prev = T.seat() || {}; localStorage.setItem(T.seatKey, JSON.stringify({ seat: 'hero', heroes: seatHeroes, gen: prev.gen || 0 })); }
   document.title = seatHeroes.join(' + ');
 
   let stats = {}, game = {}, sel = localStorage.getItem('dnd_play_sel') || seatHeroes[0], tab = 'moves', mapActive = false;
@@ -209,11 +311,14 @@
       '<div class="hp ' + h.cls + '"><i style="width:' + h.pct + '%"></i></div>' +
       '<div class="stats"><span><small>Armor</small><b>' + T.esc(p.ac || '–') + '</b></span><span><small>' + third[0] + '</small><b>' + T.esc(third[1]) + '</b></span>' +
       (heal ? '<span><small>Heal</small><b style="color:' + (heal === 'Ready' ? 'var(--green)' : 'var(--faint)') + '">' + heal + '</b></span>' : '<span><small>Level</small><b>' + T.esc(p.level || '–') + '</b></span>') + '</div>' +
-      (conds ? '<div class="conds">' + conds + '</div>' : '');
+      (conds ? '<div class="conds">' + conds + '</div>' : '') +
+      (p.ability_scores ? '<div class="abil">' + ['str', 'dex', 'con', 'int', 'wis', 'cha'].map(k => { const a = p.ability_scores[k] || {}; return '<span><small>' + k.toUpperCase() + '</small><b>' + T.esc(a.score ?? '–') + '</b><i>' + T.esc(a.mod ?? '') + '</i></span>'; }).join('') + '</div>' : '');
   }
   let details = [];
   function renderPane() {
-    ['moves', 'bag', 'quests'].forEach(t => $('t-' + t).setAttribute('aria-selected', t === tab));
+    $('t-spells').hidden = !(hasSheet(sel) && isCaster(player(sel)));
+    if (tab === 'spells' && $('t-spells').hidden) tab = 'moves';
+    ['moves', 'bag', 'spells', 'quests'].forEach(t => $('t-' + t).setAttribute('aria-selected', t === tab));
     const p = player(sel), sh = p.sheet || {};
     let h = '';
     if (!hasSheet(sel)) { $('pane').innerHTML = '<div class="item" style="color:var(--mute)">' + (tab === 'quests' ? 'No quests yet.' : 'Your hero\'s moves and bag show up here once the DM makes your hero.') + '</div>'; return; }
@@ -229,13 +334,171 @@
       if (!h) h = '<div class="item" style="color:var(--mute)">Your moves show up here once the DM shares your sheet.</div>';
     } else if (tab === 'bag') {
       h = (sh.inventory || []).map(i => entry('mv item-b', i, '', { title: i, kind: 'In your bag', text: '', lookup: i.replace(/\s*[(×x]\s*\d+.*$/, '').replace(/^\d+\s+/, ''), say: 'I use my ' + i })).join('') || '<div class="item" style="color:var(--mute)">Nothing yet.</div>';
+    } else if (tab === 'spells') {
+      h = spellsPane(p, sh, entry);
     } else {
       h = (stats.quests || []).map(q => entry('mv q-b', q.name, q.status === 'threat' ? 'danger' : (q.status || ''), { title: q.name, kind: 'Quest', text: q.status === 'threat' ? 'Something dangerous is coming. Be careful!' : q.status === 'done' || q.status === 'complete' ? 'Done!' : 'Something your heroes are working on.', say: '' })).join('') || '<div class="item" style="color:var(--mute)">No quests yet.</div>';
     }
     $('pane').innerHTML = h;
   }
-  ['moves', 'bag', 'quests'].forEach(t => $('t-' + t).onclick = () => { tab = t; renderPane(); });
-  $('pane').onclick = (e) => { const b = e.target.closest('[data-i]'); if (!b) return; openInfo(details[+b.dataset.i]); };
+  ['moves', 'bag', 'spells', 'quests'].forEach(t => $('t-' + t).onclick = () => { tab = t; renderPane(); });
+  $('pane').onclick = (e) => { if (e.target.closest('#spk-open')) { openPicker(); return; } const b = e.target.closest('[data-i]'); if (!b) return; openInfo(details[+b.dataset.i]); };
+
+  // ── spells (SRD 5.1 rules) ──────────────────────────────────────────
+  // How each class gets its spells: 'prepared' picks from the whole class list after a long rest,
+  // 'book' (wizard) prepares from a spellbook, 'known' learns a fixed number (swap on level up).
+  const CASTERS = {
+    bard: { ab: 'cha', kind: 'known' }, cleric: { ab: 'wis', kind: 'prepared' }, druid: { ab: 'wis', kind: 'prepared' },
+    sorcerer: { ab: 'cha', kind: 'known' }, wizard: { ab: 'int', kind: 'book' }, warlock: { ab: 'cha', kind: 'known', pact: true },
+    paladin: { ab: 'cha', kind: 'prepared', half: true }, ranger: { ab: 'wis', kind: 'known', half: true },
+  };
+  const KNOWN = {   // spells known by class level 1-20
+    bard: [4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 15, 16, 18, 19, 19, 20, 22, 22, 22],
+    ranger: [0, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11],
+    sorcerer: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 15, 15],
+    warlock: [2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15],
+  };
+  const CANTRIPS = { bard: [2, 3, 4], cleric: [3, 4, 5], druid: [2, 3, 4], sorcerer: [4, 5, 6], warlock: [2, 3, 4], wizard: [3, 4, 5] };   // at levels 1, 4, 10
+  const ABN = { str: 'Strength', dex: 'Dexterity', con: 'Constitution', int: 'Intelligence', wis: 'Wisdom', cha: 'Charisma' };
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+  let srd = null, srdLoading = false;
+  function loadSrd() {
+    if (srd || srdLoading) return; srdLoading = true;
+    fetch('/srd-spells').then(r => r.json()).then(j => { srd = {}; (j.spells || []).forEach(x => srd[norm(x.n)] = x); srdLoading = false; renderPane(); if (!$('spells').hidden) drawPicker(); })
+      .catch(() => { srdLoading = false; });
+  }
+  const casterOf = p => { const k = norm(String(p.class || '').split(/[\s(/]/)[0]); return CASTERS[k] ? Object.assign({ key: k, name: k[0].toUpperCase() + k.slice(1) }, CASTERS[k]) : null; };
+  const lvlOf = p => Math.max(1, Math.min(20, parseInt(p.level, 10) || 1));
+  function modOf(p, ab) {
+    const a = (p.ability_scores || {})[ab] || {};
+    if (a.mod !== undefined && a.mod !== '') return parseInt(a.mod, 10) || 0;
+    return a.score ? Math.floor((+a.score - 10) / 2) : 0;
+  }
+  function sheetSpells(sh) {       // [{name, level}] from the sheet, and the wizard's spellbook
+    const sp = sh.spells || {}, out = [], book = [];
+    const add = (list, l, into) => (Array.isArray(list) ? list : []).forEach(n => { const nm = typeof n === 'string' ? n : (n && n.name); if (nm) into.push({ name: nm, level: l }); });
+    if (Array.isArray(sp)) add(sp, null, out);
+    else Object.entries(sp).forEach(([k, v]) => {
+      const m = /^(?:level|lvl|l)?_?(\d)$/i.exec(k);
+      if (/cantrip/i.test(k)) add(v, 0, out); else if (/book/i.test(k)) add(v, null, book); else if (m) add(v, +m[1], out); else add(v, null, out);
+    });
+    const fix = x => { const s = srd && srd[norm(x.name)]; return Object.assign(x, { name: s ? s.n : x.name, level: x.level ?? (s ? s.l : 1), srd: s }); };
+    return { list: out.map(fix), book: book.map(fix) };
+  }
+  function maxSpellLevel(p, c) {
+    const lv = lvlOf(p), have = Object.entries(p.spell_slots || {}).filter(([, s]) => (s.max || 0) > 0).map(([k]) => parseInt(k, 10)).filter(n => n > 0);
+    if (have.length) return Math.max(...have);
+    if (!c) return 0;
+    if (c.half) return lv < 2 ? 0 : Math.min(5, Math.ceil(lv / 4));
+    return Math.min(c.pact ? 5 : 9, Math.ceil(lv / 2));
+  }
+  function limits(p, c) {
+    const lv = lvlOf(p), mod = modOf(p, c.ab);
+    const ct = CANTRIPS[c.key] ? CANTRIPS[c.key][lv >= 10 ? 2 : lv >= 4 ? 1 : 0] : 0;
+    if (c.kind === 'known') return { spells: KNOWN[c.key][lv - 1], cantrips: ct, why: 'a level ' + lv + ' ' + c.name + ' knows ' + KNOWN[c.key][lv - 1] + ' spells' };
+    const n = Math.max(1, mod + (c.half ? Math.floor(lv / 2) : lv));
+    return { spells: c.half && lv < 2 ? 0 : n, cantrips: ct, why: (c.half ? 'half your level (' + Math.floor(lv / 2) + ')' : 'your level (' + lv + ')') + ' + your ' + ABN[c.ab] + ' bonus (' + (mod >= 0 ? '+' : '') + mod + ')' };
+  }
+  const isCaster = p => !!(Object.keys(p.spell_slots || {}).length || sheetSpells((p.sheet || {})).list.length || (casterOf(p) && maxSpellLevel(p, casterOf(p)) > 0));
+  const ord = l => l === 0 ? 'Cantrip' : l + (['', 'st', 'nd', 'rd'][l] || 'th') + '-level';
+  function castLine(x) {          // the lowest slot that is free and high enough
+    if (!x.level) return 'I cast ' + x.name;
+    const free = Object.entries(player(sel).spell_slots || {}).map(([l, s]) => [+l, Math.max(0, (s.max || 0) - (s.used || 0))])
+      .filter(([l, n]) => l >= x.level && n > 0).sort((a, b) => a[0] - b[0]);
+    return free.length ? 'I cast ' + x.name + ' with a level ' + free[0][0] + ' slot' : 'I cast ' + x.name + ' (I may be out of slots)';
+  }
+  function spellCard(x) {
+    const s = x.srd || (srd && srd[norm(x.name)]) || {};
+    return { title: x.name, kind: x.level === 0 ? 'Cantrip' : ord(x.level) + ' spell' + (s.s ? ' · ' + s.s : ''),
+      facts: [['Casting', s.t], ['Range', s.r], ['Lasts', s.d ? s.d + (s.k ? ' (concentration)' : '') : ''], ['Ritual', s.w ? 'Yes' : '']],
+      lookup: x.name, say: castLine(x), use: 'Cast it' };
+  }
+  function spellsPane(p, sh, entry) {
+    loadSrd();
+    const c = casterOf(p), { list, book } = sheetSpells(sh);
+    let h = '';
+    const slots = Object.entries(p.spell_slots || {}).filter(([, s]) => (s.max || 0) > 0).sort((a, b) => a[0] - b[0]);
+    if (slots.length) h += '<div class="slots" aria-label="Spell slots">' + slots.map(([l, s]) => {
+      const left = Math.max(0, s.max - (s.used || 0));
+      return '<span>Level ' + T.esc(l) + ' <b title="' + left + ' of ' + s.max + ' left">' + '●'.repeat(left) + '○'.repeat(s.max - left) + '</b></span>';
+    }).join('') + '</div>';
+    const byLevel = {};
+    list.forEach(x => (byLevel[x.level] = byLevel[x.level] || []).push(x));
+    Object.keys(byLevel).sort((a, b) => a - b).forEach(l => {
+      h += '<div class="sphead">' + (l == 0 ? 'Cantrips (free, any time)' : ord(+l) + (c && c.kind !== 'known' ? ' (prepared)' : '')) + '</div>';
+      byLevel[l].forEach(x => { const s = x.srd || {}; h += entry('mv', x.name, [s.k ? 'concentration' : '', s.t === '1 bonus action' ? 'bonus action' : s.t === '1 reaction' ? 'reaction' : ''].filter(Boolean).join(' · ') || (s.r || ''), spellCard(x)); });
+    });
+    if (book.length) {
+      const prepared = new Set(list.map(x => norm(x.name)));
+      const rest = book.filter(x => !prepared.has(norm(x.name)));
+      if (rest.length) { h += '<div class="sphead">In your spellbook (not prepared)</div>'; rest.forEach(x => h += entry('mv', x.name, ord(x.level), Object.assign(spellCard(x), { say: '' }))); }
+    }
+    if (!list.length) h += '<div class="item" style="color:var(--mute)">' + (c ? 'No spells on your sheet yet. Choose them below, and the DM will add them.' : 'No spells on your sheet yet.') + '</div>';
+    if (c && maxSpellLevel(p, c) > 0) h += '<button type="button" class="spbtn" id="spk-open">' + (c.kind === 'known' ? 'Learn or swap spells' : c.kind === 'book' ? 'Prepare from your spellbook' : 'Prepare spells') + '</button>';
+    return h;
+  }
+
+  // the chooser
+  let pk = null;
+  function openPicker() {
+    const p = player(sel), c = casterOf(p); if (!c) return;
+    loadSrd();
+    const { list, book } = sheetSpells(p.sheet || {}), lim = limits(p, c), max = maxSpellLevel(p, c);
+    pk = { p, c, lim, max, level: 1, start: new Set(list.map(x => norm(x.name))), chosen: new Map(list.map(x => [norm(x.name), x])), book: new Set([...book, ...list].map(x => norm(x.name))) };
+    $('spk-kind').textContent = c.name + ' · level ' + lvlOf(p);
+    $('spk-title').textContent = c.kind === 'known' ? 'Your ' + c.name + ' spells' : 'Prepare your spells';
+    $('spk-help').textContent = c.kind === 'known'
+      ? 'You can know ' + lim.spells + ' spells (' + lim.why + ')' + (lim.cantrips ? ' and ' + lim.cantrips + ' cantrips' : '') + ', up to level ' + max + '. You usually learn a new spell when you level up, and may swap one old spell for another then. The DM checks your choice.'
+      : 'You can have ' + lim.spells + ' spells prepared: ' + lim.why + '. ' + (c.kind === 'book' ? 'Wizards prepare from their spellbook.' : 'Choose from the whole ' + c.name + ' list') + ', up to level ' + max + '. You change them after a long rest. Cantrips are always ready. The DM checks your choice.';
+    $('spells').hidden = false; drawPicker();
+  }
+  function source() {
+    if (!srd || !pk) return [];
+    return Object.values(srd).filter(s => s.c.includes(pk.c.name) && s.l <= pk.max && (s.l > 0 || pk.lim.cantrips > 0))
+      .filter(s => pk.c.kind !== 'book' || s.l === 0 || pk.book.has(norm(s.n)));
+  }
+  function counts() { let sp = 0, ct = 0; pk.chosen.forEach(x => (x.level === 0 ? ct++ : sp++)); return { sp, ct }; }
+  function drawPicker() {
+    if (!pk) return;
+    if (!srd) { $('spk-list').innerHTML = '<div class="item">Loading the spell list…</div>'; return; }
+    const src = source(), levels = [...new Set(src.map(s => s.l))].sort((a, b) => a - b);
+    if (!levels.includes(pk.level)) pk.level = levels.includes(1) ? 1 : (levels[0] ?? 0);
+    $('spk-levels').innerHTML = levels.map(l => '<button type="button" data-l="' + l + '" aria-pressed="' + (l === pk.level) + '">' + (l === 0 ? 'Cantrips' : 'Level ' + l) + '</button>').join('');
+    const n = counts(), full = { sp: n.sp >= pk.lim.spells, ct: n.ct >= pk.lim.cantrips };
+    $('spk-list').innerHTML = src.filter(s => s.l === pk.level).sort((a, b) => a.n.localeCompare(b.n)).map(s => {
+      const on = pk.chosen.has(norm(s.n)), dis = !on && (s.l === 0 ? full.ct : full.sp);
+      return '<div class="spr' + (on ? ' on' : '') + '"><label><input type="checkbox" data-n="' + T.esc(s.n) + '"' + (on ? ' checked' : '') + (dis ? ' disabled' : '') + '><span>' + T.esc(s.n) +
+        '<small>' + T.esc([s.s, s.t, s.k ? 'concentration' : '', s.w ? 'ritual' : ''].filter(Boolean).join(' · ')) + '</small></span></label>' +
+        '<button type="button" class="why" data-why="' + T.esc(s.n) + '" aria-label="What does ' + T.esc(s.n) + ' do?">?</button></div>';
+    }).join('') || '<div class="item">No spells here.</div>';
+    $('spk-count').textContent = (pk.lim.spells ? 'Spells: ' + n.sp + ' of ' + pk.lim.spells : '') + (pk.lim.cantrips ? (pk.lim.spells ? ' · ' : '') + 'Cantrips: ' + n.ct + ' of ' + pk.lim.cantrips : '');
+  }
+  $('spk-levels').onclick = e => { const b = e.target.closest('[data-l]'); if (!b) return; pk.level = +b.dataset.l; drawPicker(); };
+  $('spk-list').onclick = e => {
+    const w = e.target.closest('[data-why]');
+    if (w) { const s = srd[norm(w.dataset.why)]; openInfo(Object.assign(spellCard({ name: s.n, level: s.l, srd: s }), { say: '' })); return; }
+    const i = e.target.closest('input[data-n]'); if (!i) return;
+    const s = srd[norm(i.dataset.n)], k = norm(s.n);
+    if (i.checked) pk.chosen.set(k, { name: s.n, level: s.l }); else pk.chosen.delete(k);
+    drawPicker();
+  };
+  $('spk-close').onclick = () => { $('spells').hidden = true; pk = null; };
+  $('spells').onclick = e => { if (e.target === $('spells')) { $('spells').hidden = true; pk = null; } };
+  $('spk-done').onclick = () => {
+    if (!pk) return;
+    const now = [...pk.chosen.entries()], added = now.filter(([k]) => !pk.start.has(k)).map(([, x]) => x), removed = [...pk.start].filter(k => !pk.chosen.has(k)).map(k => (srd[k] || {}).n || k);
+    if (!added.length && !removed.length) { toast('Nothing changed.'); return; }
+    const names = xs => xs.map(x => x.name || x).join(', ');
+    const ct = now.filter(([, x]) => x.level === 0).map(([, x]) => x), sp = now.filter(([, x]) => x.level > 0).map(([, x]) => x);
+    const who = pk.p.name + ' (' + pk.c.name + ' ' + lvlOf(pk.p) + ')';
+    let msg;
+    if (pk.c.kind === 'known') msg = 'Spell change for ' + who + ': ' + [added.length ? 'learn ' + names(added) : '', removed.length ? 'forget ' + removed.join(', ') : ''].filter(Boolean).join('; ') + '.';
+    else msg = 'Spell change for ' + who + ': prepare ' + (names(sp) || 'nothing') + (ct.length ? '; cantrips ' + names(ct) : '') + '.';
+    const m = $('move'); m.value = (m.value ? m.value.trim() + ' ' : '') + msg;
+    $('spells').hidden = true; pk = null;
+    toast('Added to your move. Tap Send to ask the DM.');
+  };
+
 
   // Details card for anything in the hero panel
   let infoSay = '';
@@ -249,6 +512,7 @@
     $('infotext').textContent = d.text || (d.lookup ? 'Looking it up…' : '');
     infoSay = d.say || '';
     $('infouse').hidden = !infoSay;
+    $('infouse').textContent = d.use || 'Use it';
     $('info').hidden = false;
     if (d.lookup) {
       const lvl = player(sel).level || '';
@@ -273,19 +537,26 @@
     $('where').textContent = [w.time, w.weather].filter(Boolean).join(' · ');
     $('movelabel').textContent = seatHeroes.length > 1 ? 'Move for ' + sel : 'Your move';
     $('send').textContent = seatHeroes.length > 1 ? 'Send as ' + sel.split(' ').slice(-1)[0] : 'Send';
-    $('mapbtn').hidden = !mapActive;
-    $('mapbtn').classList.toggle('pulse', !!(mapActive && isMine));
+    renderViewTabs(isMine);
   }
   function renderAll() { renderSwitch(); renderHero(); renderPane(); renderHead(); maybeClaim(); }
 
   // New campaign: this iPad joined under a player's name. Once the DM has made
   // the heroes, ask which one belongs to this iPad and switch to it.
   const claimPick = new Set(), claimLater = new Set();     // claimLater: shown, but "not mine"
+  const asked = { names: '', at: 0 };
   function maybeClaim() {
     const names = (stats.players || []).map(p => p.name);
     if (!names.length || seatHeroes.some(hasSheet)) { $('claim').hidden = true; return; }
+    if (T.token === 'invite') {                    // the table usually knows whose hero this is
+      const k = names.join('|');
+      if (k !== asked.names) { asked.names = k; asked.at = Date.now(); hello(); setTimeout(hello, 2500); setTimeout(maybeClaim, 6000); }
+      if (Date.now() - asked.at < 5500) { $('claim').hidden = true; return; }
+    }
     const taken = (game.seated || []).map(s => s.toLowerCase());
-    const free = names.filter(n => !taken.includes(n.toLowerCase()));
+    const owners = game.owners || {}, ownerOf = n => (Object.entries(owners).find(([h]) => T.same(h, n)) || [])[1];
+    const free = names.filter(n => !taken.includes(n.toLowerCase())     // nor a hero whose sheet names another player
+      && (!ownerOf(n) || seatHeroes.some(s => T.same(s, ownerOf(n)))));
     const list = free.filter(n => !claimLater.has(n));      // never offer somebody else's hero
     for (const n of [...claimPick]) if (!list.includes(n)) claimPick.delete(n);
     if (!list.length) { $('claim').hidden = true; return; }
@@ -307,9 +578,45 @@
   };
   $('claimgo').onclick = () => {
     const hs = [...claimPick]; if (!hs.length) return;
-    localStorage.setItem('dnd_table_seat', JSON.stringify({ seat: 'hero', heroes: hs, gen: T.gen() }));
+    localStorage.setItem(T.seatKey, JSON.stringify({ seat: 'hero', heroes: hs, gen: T.gen() }));
     location.href = '/play?heroes=' + encodeURIComponent(hs.join(','));
   };
+  $('foldbtn').onclick = () => {                       // phones: the hero folds to a strip
+    const on = $('foldbtn').parentElement.classList.toggle('open');
+    $('foldbtn').setAttribute('aria-expanded', on); $('foldbtn').setAttribute('aria-label', on ? 'Hide hero details' : 'Show hero details'); $('foldbtn').textContent = on ? '▴' : '▾';
+  };
+  if (window.visualViewport) {                          // phones: keep the text box above the keyboard
+    const fit = () => {
+      const v = visualViewport, app = $('app'), small = Math.min(innerWidth, screen.width) <= 900 && innerHeight - v.height > 120 && v.scale < 1.05;
+      app.style.top = small ? v.offsetTop + 'px' : ''; app.style.bottom = small ? 'auto' : ''; app.style.height = small ? v.height + 'px' : '';
+    };
+    visualViewport.addEventListener('resize', fit); visualViewport.addEventListener('scroll', fit);
+  }
+  if (T.token === 'invite') {
+    $('leave').hidden = true; $('photo').hidden = false;
+    const showPhoto = () => fetch('/me/photo').then(r => r.ok ? r.blob() : null).then(b => {
+      $('ph-img').hidden = !b; $('ph-del').hidden = !b; $('ph-add').textContent = b ? 'Change photo' : 'Choose a photo';
+      if (b) $('ph-img').src = URL.createObjectURL(b);
+    }).catch(() => {});
+    $('photo').addEventListener('toggle', () => { if ($('photo').open) showPhoto(); });
+    $('ph-file').onchange = async () => {
+      const f = $('ph-file').files[0]; if (!f) return; $('ph-file').value = '';
+      $('ph-msg').textContent = 'Saving…';
+      try {
+        const bm = await createImageBitmap(f), k = Math.min(1, 1024 / Math.max(bm.width, bm.height)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(bm.width * k)); c.height = Math.max(1, Math.round(bm.height * k));
+        c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);      // smaller, and without location data
+        const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', .85));
+        const r = await fetch('/me/photo', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpg }), j = await r.json();
+        $('ph-msg').textContent = j.ok ? 'Saved. New pictures of your hero will look like you.' : (j.error || 'Could not save it.');
+        if (j.ok) showPhoto();
+      } catch (_) { $('ph-msg').textContent = 'That picture could not be read. Try a JPEG or PNG.'; }
+    };
+    $('ph-del').onclick = async () => {
+      const j = await T.post('/me/photo/delete');
+      $('ph-msg').textContent = j.ok ? 'Deleted. Pictures already drawn stay.' : 'Could not delete it.'; if (j.ok) showPhoto();
+    };
+  }
   $('leave').onclick = () => { if (confirm('Pick a different seat?')) T.leave(); };
   $('themebtn').onclick = () => T.theme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
 
@@ -321,10 +628,105 @@
   const syncing = () => !!(game.tv_voice && game.narrate_tv !== false);
   const story = T.Story($('story'), {
     scroller: $('storybox'), keep: 50,
-    hold: () => syncing(),
+    hold: () => syncing() || padLeads(),
     onReveal: () => updateWait(),
-    onAdd: () => updateWait(),
+    onAdd: (b, replay) => { updateWait(); voiceAdded(b, replay); if (!replay && view === 'map') $('storydot').hidden = false; },
   });
+  // ── the narrator's voice on this screen (for players away from the TV) ──
+  // Each line is made once on the server and shared, so extra listeners cost nothing.
+  // On by default (mute it here when sitting next to the TV). With a TV speaking, follow
+  // it line by line and never lag: a line the TV has already moved past is skipped.
+  // Without one, this screen is the narrator: it holds the text and shows each line as it says it.
+  const VKEY = 'dnd_pad_voice';
+  const voicePref = () => { try { return localStorage.getItem(VKEY); } catch (_) { return null; } };
+  const voiceOn = () => voicePref() !== 'off';
+  let actx = null, vq = [], vbusy = false, vsrc = null;
+  const said = new Set();
+  const actxGet = () => { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); return actx; };
+  const canPlay = () => voiceOn() && actx && actx.state === 'running';
+  const padLeads = () => canPlay() && !syncing();
+  function paintVoice() {
+    const on = voiceOn(), b = $('voicebtn');
+    b.setAttribute('aria-pressed', on);
+    b.innerHTML = on ? (actx && actx.state === 'running' ? '🔊<span class="vl"> Voice</span>' : '🔊<span class="vl"> Tap for sound</span>') : '🔇<span class="vl"> Voice</span>';
+    b.setAttribute('aria-label', on ? 'Narrator voice on' : 'Narrator voice off');
+  }
+  async function unlockVoice() {
+    try { await actxGet().resume(); } catch (_) {}
+    if ('speechSynthesis' in window) { try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (_) {} }
+    paintVoice();
+  }
+  $('voicebtn').onclick = () => {
+    const on = !voiceOn();
+    try { localStorage.setItem(VKEY, on ? 'on' : 'off'); } catch (_) {}
+    if (on) unlockVoice(); else stopVoice();
+    paintVoice();
+  };
+  paintVoice();
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (voiceOn() && !(actx && actx.state === 'running')) unlockVoice(); }, { passive: true }));
+  function stopVoice() {
+    for (const it of vq) if (it.lead) story.reveal(it.id, Infinity);
+    vq = []; try { vsrc && vsrc.stop(); } catch (_) {} vsrc = null;
+    if ('speechSynthesis' in window) try { speechSynthesis.cancel(); } catch (_) {}
+  }
+  const clip = text => fetch('/tts', { method: 'POST', headers: T.headers(), body: JSON.stringify({ text, voice: '' }) })
+    .then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
+  function queueLine(id, i, text, lead) {
+    const key = id + ':' + i;
+    if (said.has(key) || !text) return;
+    said.add(key);
+    vq.push({ id, i, text, lead, at: Date.now(), p: clip(text) });
+    pumpVoice();
+  }
+  async function pumpVoice() {
+    if (vbusy) return; vbusy = true;
+    try {
+      while (vq.length) {
+        const it = vq.shift();
+        // Following the TV: if the TV has already started a later line, this one is old news.
+        if (!it.lead && vq.some(o => !o.lead)) continue;
+        const buf = await it.p;
+        if (!canPlay()) { if (it.lead) story.reveal(it.id, it.i); continue; }
+        if (!it.lead && (vq.some(o => !o.lead) || Date.now() - it.at > 4000)) continue;   // too late to be in step
+        if (it.lead) story.reveal(it.id, it.i);
+        if (buf && buf.byteLength) await new Promise(res => {
+          const c = actxGet(), i16 = new Int16Array(buf), ab = c.createBuffer(1, i16.length, 24000), ch = ab.getChannelData(0);
+          for (let j = 0; j < i16.length; j++) ch[j] = i16[j] / 32768;
+          const src = c.createBufferSource(); src.buffer = ab; src.connect(c.destination); src.onended = res; vsrc = src; src.start();
+          setTimeout(res, ab.duration * 1000 + 1500);
+        });
+        else if ('speechSynthesis' in window) await new Promise(res => {
+          const u = new SpeechSynthesisUtterance(it.text); u.onend = u.onerror = res; speechSynthesis.speak(u);
+          setTimeout(res, 30000 + it.text.length * 80);
+        });
+      }
+    } finally { vbusy = false; vsrc = null; }
+  }
+  function voiceSpoken(s) {                 // the TV started part s.part of block s.id
+    if (s.failed || s.done || s.part < 0 || !canPlay()) return;
+    const b = story.byId[s.id]; if (b && b.parts) queueLine(s.id, s.part, b.parts[s.part], false);
+  }
+  function voiceAdded(b, replay) {          // no TV voice: this screen narrates and shows each line as it says it
+    if (replay || !b || !b.parts || !padLeads()) return;
+    b.parts.forEach((t, i) => queueLine(b.id, i, t, true));
+  }
+  // ── scene pictures: the same ones the TV shows, placed in the story where they happened ──
+  function showPic(sh) {
+    if (!sh || !sh.url) return;
+    const f = document.createElement('figure'); f.className = 'pic';
+    const img = document.createElement('img'); img.alt = sh.caption || 'Scene'; img.loading = 'eager';
+    const cap = document.createElement('figcaption'); cap.textContent = sh.caption || '';
+    const box = $('storybox'), near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    img.onload = () => { if (near) box.scrollTop = box.scrollHeight; };
+    img.onerror = () => f.remove();
+    img.onclick = () => { $('bigpic').querySelector('img').src = img.src; $('bigpic').querySelector('img').alt = img.alt; $('bigpic').hidden = false; };
+    img.src = sh.url;
+    f.append(img, cap); $('story').appendChild(f);
+    const all = $('story').querySelectorAll('figure.pic'); for (let i = 0; i < all.length - 6; i++) all[i].remove();
+  }
+  $('bigpic').onclick = () => { $('bigpic').hidden = true; };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('bigpic').hidden = true; });
+
   function updateWait() { $('voicewait').hidden = !story.blocks.some(b => b.parts && b.shown === 0); }
   setInterval(() => { story.releaseStale(30000); updateWait(); }, 3000);
 
@@ -450,11 +852,42 @@
   }
 
   // ── map ─────────────────────────────────────────────────────────────
-  T.mapStream(snap => { mapActive = !!snap.active; if (!mapActive) closeMap(); renderHead(); });
-  function openMap() { $('mapframe').src = '/map?embed=pad&char=' + encodeURIComponent(sel); $('mapwrap').hidden = false; }
-  function closeMap() { $('mapwrap').hidden = true; $('mapframe').src = 'about:blank'; }
-  $('mapbtn').onclick = openMap;
-  window.addEventListener('message', e => { if (e.data && e.data.dndMapClose) closeMap(); });
+  // A Story / Map switch. The Map tab glows red while a fight is on (turn order running or a battle map up).
+  let view = 'story', mapFor = '';
+  const inFight = () => mapActive || !!((stats.turn_order || {}).order || []).length;
+  function renderViewTabs(isMine) {
+    const m = $('v-map'), fight = inFight();
+    m.classList.toggle('battle', fight); m.classList.toggle('mine', !!(fight && isMine));
+    m.textContent = fight ? '⚔ Battle!' : '⚔ Map';
+    if (view === 'map') renderMapView();
+  }
+  function renderMapView() {
+    const fr = $('mapinline');
+    if (mapActive) {
+      const want = '/map?embed=pad&char=' + encodeURIComponent(sel);
+      if (mapFor !== want) { fr.src = want; mapFor = want; }
+      fr.hidden = false; $('nomap').hidden = true; return;
+    }
+    if (mapFor) { fr.src = 'about:blank'; mapFor = ''; }
+    fr.hidden = true; $('nomap').hidden = false;
+    const to = stats.turn_order || {}, order = to.order || [];
+    const nm = o => typeof o === 'string' ? o : (o && o.name) || '';
+    $('nomap').innerHTML = order.length
+      ? '<h3>Fight on' + (to.round ? ', round ' + T.esc(String(to.round)) : '') + '</h3>No battle map for this one. Turn order:<br><ol>' +
+        order.map(o => '<li' + (T.same(nm(o), to.current) ? ' class="now"' : '') + '>' + T.esc(nm(o)) + '</li>').join('') + '</ol>'
+      : '<h3>No map right now</h3>When a fight starts, the battle map shows up here and this tab turns red.';
+  }
+  function setView(v) {
+    view = v;
+    $('v-story').setAttribute('aria-selected', v === 'story'); $('v-map').setAttribute('aria-selected', v === 'map');
+    $('storybox').hidden = v !== 'story'; $('mapview').hidden = v !== 'map';
+    if (v === 'story') { $('storydot').hidden = true; const box = $('storybox'); box.scrollTop = box.scrollHeight; }
+    else renderMapView();
+  }
+  $('v-story').onclick = () => setView('story');
+  $('v-map').onclick = () => setView('map');
+  T.mapStream(snap => { const was = mapActive; mapActive = !!snap.active; if (was !== mapActive && view === 'map') renderMapView(); renderHead(); });
+  window.addEventListener('message', e => { if (e.data && e.data.dndMapClose) setView('story'); });
 
   // ── rolls ───────────────────────────────────────────────────────────
   const rollQ = [];   // {req, hero}
@@ -513,7 +946,11 @@
   // ── connection ──────────────────────────────────────────────────────
   function hello() {
     return T.post('/game/hello', { device: T.device, seat: 'hero', heroes: seatHeroes, label: navigator.platform || '', gen: T.gen() }).then(j => {
-      if (j && (j.kicked || j.rejoin || j._status === 403)) { T.leave(); return false; }
+      if (j && j.wrong) { $('status').textContent = 'This page was signed out: another link was opened in this browser. Open your own link again.'; return true; }
+      if (j && (j.kicked || j.rejoin || j._status === 403 || j._status === 401)) { T.leave(); return false; }
+      if (j && j.ok && j.mine && !seatHeroes.some(h => j.mine.some(m => T.same(m, h)))) {     // the DM has made this player's hero
+        location.href = '/play?heroes=' + encodeURIComponent(j.mine.join(',')); return false;
+      }
       if (j && j.status === 'ended') $('status').textContent = 'The game is over for tonight.';
       return !!(j && j.ok);
     });
@@ -526,8 +963,9 @@
     if (p.replay_batch) { story.clear(); p.replay_batch.forEach(e => story.add(e, true)); }
     if (p.clear) story.clear();
     if (p.stats) { stats = Object.assign(stats, p.stats); followTurn(); renderAll(); }
-    if (p.table) game = Object.assign(game, p.table);
-    if (p.table_spoken) { const s = p.table_spoken; story.reveal(s.id, s.failed || s.done ? Infinity : s.part); }
+    if (p.table) { game = Object.assign(game, p.table); paintVoice(); }
+    if (p.table_show) showPic(p.table_show);
+    if (p.table_spoken) { const s = p.table_spoken; story.reveal(s.id, s.failed || s.done ? Infinity : s.part); voiceSpoken(s); }
     if (p.staged_inputs) story.staged(p.staged_inputs);
     if (p.dice_request) wantRoll(p.dice_request);
     if (p.dice_request_cancelled) cancelRoll(p.dice_request_cancelled);

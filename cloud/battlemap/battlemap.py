@@ -360,9 +360,9 @@ def _initials(name: str) -> str:
         return "?"
     if len(words) >= 2 and words[-1].isdigit():          # "Thug 2" → "T2"
         return (words[0][0] + words[-1]).upper()[:3]
-    if len(words) >= 2:                                   # "Jonny Facundo" → "JF"
+    if len(words) >= 2:                                   # "Laserkick Vince" → "LV"
         return (words[0][0] + words[1][0]).upper()
-    return words[0][0].upper()                            # "Louis" → "L"
+    return words[0][0].upper()                            # "Isamu" → "I"
 
 
 # ── Flask wiring ─────────────────────────────────────────────────────────────

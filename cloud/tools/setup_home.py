@@ -39,6 +39,10 @@ sub(APP, ('    if not _gate_ok:\n        return jsonify({"error": "no roll reque
     ('    _gate_ok = False\n    if req_id:', '    _gate_ok, _pe, _ar = False, None, None\n    if req_id:'),
     ('_DNDMODS_ANY_ROLLS[request_id] = {"t": _time.time(), "rolled": set()}',
      '_DNDMODS_ANY_ROLLS[request_id] = {"t": _time.time(), "rolled": set(), "meta": {"spec": spec, "modifier": modifier, "advantage": adv}}'))
+# Asking again for the same hero's roll replaces the first request, so nobody has to roll twice.
+sub(APP, ("    if trackable:\n        with _dice_pending_lock:\n", "    if trackable:\n        with _dice_pending_lock:\n"
+          "            for _old in [k for k, e in _dice_pending.items() if e[\"chars\"] & set(trackable) and e[\"meta\"].get(\"label\") == label]:   # DND-CLOUD\n"
+          "                _dice_pending.pop(_old, None)\n"))
 for f in os.listdir(D):
     p = os.path.join(D, f)
     if f.endswith(".py"):

@@ -4,6 +4,7 @@
 <campaign>/transcript/session-NNN.md   the same thing to read (what the DM loads)
 Private guidance and DM notes never come through here.
 """
+import contextlib
 import fcntl, glob, json, os, re, threading, time
 
 _lock = threading.Lock()
@@ -40,8 +41,10 @@ def line_md(r: dict) -> str:
 
 def _write(d: str, r: dict) -> None:
     with _lock:
-        os.makedirs(d, mode=0o700, exist_ok=True)
-        with open(os.path.join(d, "log.jsonl"), "a", encoding="utf-8") as f:
+        os.makedirs(d, exist_ok=True)
+        with contextlib.suppress(OSError):
+            os.chmod(d, 0o750)                  # the DM (same group) may read the record, never change it
+        with open(os.path.join(d, "log.jsonl"), "a", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o640)) as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             n = len(glob.glob(os.path.join(d, "session-*.md")))
@@ -50,7 +53,7 @@ def _write(d: str, r: dict) -> None:
                 head = f"# Session {n}, {time.strftime('%Y-%m-%d', time.localtime(r['at']))}\n\n"
             else:
                 head = ""
-            with open(os.path.join(d, f"session-{n:03d}.md"), "a", encoding="utf-8") as m:
+            with open(os.path.join(d, f"session-{n:03d}.md"), "a", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o640)) as m:
                 m.write(head + ("" if r["kind"] == "session" else line_md(r) + "\n\n"))
 
 

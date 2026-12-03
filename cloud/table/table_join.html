@@ -47,7 +47,7 @@
   <h1>No game is running</h1>
   <p class="sub" id="nogame-sub">Set one up first. You'll get a code for the TV and iPads.</p>
   <a class="seat" href="/console" style="text-decoration:none;color:inherit;width:100%;min-height:90px">New game</a>
-  <p class="sub" style="margin:0;font-size:15px">This page will switch to the code entry by itself once the game starts.</p>
+  <p class="sub homeonly" style="margin:0;font-size:15px">This page will switch to the code entry by itself once the game starts.</p>
 </main>
 
 <main class="card" id="step2" hidden>
@@ -63,7 +63,7 @@
   const qs = new URLSearchParams(location.search);
   const saved = T.seat();
   // Already seated in this game? Go straight back unless asked to pick again.
-  if (saved && !qs.has('pick')) {
+  if (saved && !qs.has('pick') && (document.querySelector('meta[name="dnd-cloud"]') || {}).content !== '1') {
     T.token = localStorage.getItem('dnd_table_token') || '';
     T.post('/game/hello', { device: T.device, seat: saved.seat, heroes: saved.heroes || [], gen: saved.gen || 0 }).then(j => {
       if (j.ok && j.status === 'live') go(saved);
@@ -72,7 +72,7 @@
   let joinGen = 0;
   function go(seat) {
     if (joinGen) seat.gen = joinGen;
-    localStorage.setItem('dnd_table_seat', JSON.stringify(seat));
+    localStorage.setItem('dnd_table_seat' + (T.token === 'invite' && seat.seat === 'tv' ? '_tv' : ''), JSON.stringify(seat));
     location.href = seat.seat === 'tv' ? '/tv' : '/play?heroes=' + encodeURIComponent((seat.heroes || []).join(','));
   }
   // No game yet? Say so and point at the console instead of asking for a code.
@@ -135,26 +135,35 @@
   const cloud = (document.querySelector('meta[name="dnd-cloud"]') || {}).content === '1';
   if (cloud) {
     document.querySelectorAll('a[href="/console"]').forEach(a => a.remove());
-    document.getElementById('nogame-sub').textContent = 'Your host has not started a game yet.';
+    document.getElementById('nogame-sub').textContent = 'Waiting for your host to start a game. This page switches over by itself.';
     document.getElementById('back').hidden = true;
+    document.getElementById('step1').hidden = true;     // an invite never needs a code
+    document.querySelector('#nogame h1').textContent = 'Game table';
+    document.querySelectorAll('.homeonly').forEach(e => e.remove());
+    document.getElementById('nogame').hidden = false;
     let role = 'player', busy = false;
     const enter = async () => {
       if (busy || !document.getElementById('step2').hidden) return;
       busy = true;
       try {
-        role = (await fetch('/whoami').then(r => r.json())).role || role;
+        role = (await fetch('/whoami', { headers: T.headers() }).then(r => r.json())).role || role;
         const j = await T.post('/game/join', { code: '0000' });
         document.getElementById('step1').hidden = true;
         document.getElementById('nogame').hidden = !!j.ok;
         if (j.ok) {
           T.token = j.token; localStorage.setItem('dnd_table_token', j.token); joinGen = j.gen || 0;
-          if (role === 'tv') return go({ seat: 'tv' });
-          document.getElementById('tvseat').hidden = true;
-          showSeats(j);
+          let last = 0; try { last = +sessionStorage.getItem('dnd_in') || 0; } catch (_) {}
+          if (Date.now() - last < 8000) {          // just sent back here: don't bounce for ever
+            document.getElementById('nogame').hidden = false;
+            document.getElementById('nogame-sub').textContent = 'You were disconnected from the game. Trying again… If this keeps happening, ask your host.';
+            return;
+          }
+          try { sessionStorage.setItem('dnd_in', Date.now()); } catch (_) {}
+          go(role === 'tv' ? { seat: 'tv' } : { seat: 'hero', heroes: j.mine });
         }
       } catch (_) {} finally { busy = false; }
     };
-    document.getElementById('newgame').hidden = true; enter(); setInterval(enter, 4000);
+    enter(); setInterval(enter, 4000);   // newgame was removed above with the other console links
   } else { checkLive(); setInterval(checkLive, 4000); }
   document.getElementById('tvseat').onclick = () => go({ seat: 'tv' });
   document.getElementById('back').onclick = () => { location.href = '/?pick=1'; };

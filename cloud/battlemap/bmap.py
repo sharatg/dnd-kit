@@ -10,7 +10,7 @@
   bmap.py dash "Thug 1"                double movement this turn (Dash action)
   bmap.py down|up "Thug 1"             knocked out / back up
   bmap.py remove "Thug 1"
-  bmap.py undo "Louis"                 put a token back where its turn started
+  bmap.py undo "Isamu"                 put a token back where its turn started
   bmap.py newturn                      fresh movement for all (only needed with no initiative running)
   bmap.py hide | unhide | clear
 
@@ -121,6 +121,58 @@ def show():
         print("  · " + line)
 
 
+def parse_text_map(text: str) -> dict:
+    """A map written as plain text (the hosted DM can't save JSON through its tools):
+        title: Mother Ember Ward Courtyard
+        start: F6 G6                      (where the heroes stand)
+        label: G4 Well                    (one per line; no secrets)
+        enemy: Ice Mephit 1 at G3, speed 30
+        ally: Garrow at C5
+        grid:                             (every line after this is a row of the grid)
+        ################
+        #::::::##::::::#
+    """
+    m, rows, in_grid = {"labels": [], "tokens": []}, [], False
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if in_grid:
+            if line.strip():
+                rows.append(line.strip())
+            continue
+        key, _, val = line.partition(":")
+        key, val = key.strip().lower(), val.strip()
+        if key == "grid":
+            in_grid = True
+        elif key == "title":
+            m["title"] = val
+        elif key in ("start", "party_start"):
+            m["party_start"] = val.replace(",", " ").split()
+        elif key == "label" and val:
+            c, _, t = val.partition(" ")
+            m["labels"].append({"cell": c.strip(), "text": t.strip()})
+        elif key in ("enemy", "ally") and " at " in val:
+            name, _, rest = val.rpartition(" at ")
+            parts = [x.strip() for x in rest.split(",")]
+            tk = {"name": name.strip(), "cell": parts[0].split()[0], "kind": key}
+            for x in parts[1:]:
+                w = x.split()
+                if len(w) == 2 and w[0].lower() == "speed" and w[1].isdigit():
+                    tk["speed"] = int(w[1])
+                elif len(w) == 2 and w[0].lower() == "label":
+                    tk["label"] = w[1]
+            m["tokens"].append(tk)
+    if not rows:
+        raise SystemExit("map has no grid: put the line 'grid:' and then the rows")
+    w = max(len(r) for r in rows)
+    m["grid"] = [r.ljust(w, ".") for r in rows]
+    return m
+
+
+def read_map(p: str) -> dict:
+    text = open(p, encoding="utf-8").read()
+    return json.loads(text) if text.lstrip().startswith("{") else parse_text_map(text)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd")
@@ -137,17 +189,18 @@ def main():
     if c == "maps":
         os.makedirs(MAPS_DIR, exist_ok=True)
         for f in sorted(os.listdir(MAPS_DIR)):
-            if f.endswith(".json"):
+            if f.endswith((".json", ".map")):
                 try:
-                    t = json.load(open(os.path.join(MAPS_DIR, f))).get("title", "")
-                except Exception:
-                    t = "(bad json)"
-                print(f"  {f[:-5]:<24} {t}")
+                    t = read_map(os.path.join(MAPS_DIR, f)).get("title", "")
+                except (Exception, SystemExit):
+                    t = "(unreadable)"
+                print(f"  {f:<28} {t}")
         print(f"(folder: {MAPS_DIR})")
     elif c == "load":
         name = args[0]
-        p = name if os.path.exists(name) else os.path.join(MAPS_DIR, name if name.endswith(".json") else name + ".json")
-        mdef = json.load(open(p, encoding="utf-8"))
+        p = name if os.path.exists(name) else next((os.path.join(MAPS_DIR, name + e) for e in ("", ".map", ".json")
+                                                    if os.path.isfile(os.path.join(MAPS_DIR, name + e))), name)
+        mdef = read_map(p)
         mdef.setdefault("name", os.path.splitext(os.path.basename(p))[0])
         dm("load", map=mdef, keep_tokens=a.keep)
         show()

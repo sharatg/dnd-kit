@@ -8,7 +8,7 @@ Tool: `python3 ~/.claude/plugins/cache/neural-initiative/dm/2.7.0/skills/dnd/dis
    `bmap.py place "Thug 1" F3` (red, enemy) · `--ally` (blue) · `--speed 40` · `--label T1`
 2. Roll initiative as usual and push it: `push_stats.py --turn-order '{"order":[...],"current":"<first>","round":1}'`.
    The map follows the same turn pointer — advance it with `push_stats.py --turn-current "<name>"` every turn.
-   **Use the exact token names** (e.g. "Jonny Facundo", "Thug 1") in the turn order.
+   **Use the exact token names** (e.g. "Laserkick Vince", "Thug 1") in the turn order.
 3. Run `bmap.py show` before narrating each turn. It prints the grid, every token's square, movement left,
    and the distance from each hero to each foe (5 ft = adjacent = melee range).
 

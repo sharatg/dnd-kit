@@ -317,6 +317,30 @@ def _say_once(text: str, voice: str, timeout: float):
         raise
 
 
+PLAIN_MODEL = os.environ.get("OPENAI_PLAIN_VOICE_MODEL", "gpt-4o-mini-tts")
+
+
+def _plain(text: str, voice: str, timeout: float) -> bytes:
+    """The text-to-speech endpoint: no conversation, so it reads violent or dark lines as written."""
+    import urllib.request
+    import urllib.error
+    body = json.dumps({"model": PLAIN_MODEL, "voice": voice.lower(), "input": text[:4000], "response_format": "pcm",
+                       "instructions": "A warm, expressive storyteller at a game table, lively pace. Read exactly what is written."}).encode()
+    req = urllib.request.Request(os.environ.get("OPENAI_SPEECH_URL", "https://api.openai.com/v1/audio/speech"), data=body,
+                                 headers={"Authorization": "Bearer " + api_key(), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            pcm = r.read()
+    except urllib.error.HTTPError as e:
+        raise friendly(e.read().decode("utf-8", "replace")[:300] or str(e))
+    except (OSError, ValueError) as e:
+        raise VoiceError("plain voice: " + str(e)[:200])
+    if len(pcm) < 2000:
+        raise VoiceError("plain voice returned no audio", 422)
+    record("voice", len(pcm) / (RATE * 2) / 60 * 0.015, PLAIN_MODEL)       # about 1.5 cents a minute
+    return pcm
+
+
 def speak(text: str, voice: str = DEFAULT_VOICE, timeout: float = 60) -> bytes:
     """24 kHz 16-bit mono PCM of exactly this text. Raises VoiceError."""
     voice = voice if voice in VOICES else DEFAULT_VOICE
@@ -330,6 +354,14 @@ def speak(text: str, voice: str = DEFAULT_VOICE, timeout: float = 60) -> bytes:
         if pcm and (best >= MATCH or (len(want) <= 3 and len(_words(said)) <= len(want) + 1)):
             return pcm
         print(f"openai voice: strayed from the text (match {best:.2f})", file=sys.stderr, flush=True)
+        if best < .5:        # it answered back instead of reading: asking again only wastes seconds
+            break
+    try:                     # the plain reader never answers back: same voice, read word for word
+        pcm = _plain(text, voice, timeout)
+        print("openai voice: read by the plain voice instead", file=sys.stderr, flush=True)
+        return pcm
+    except VoiceError as e:
+        print("openai voice: plain voice failed too:", e, file=sys.stderr, flush=True)
     raise VoiceError(f"the voice did not read the line as written (match {best:.2f})", 422)
 
 

@@ -1137,7 +1137,7 @@ HTML_SKILLS_JS_NEW = '''  window._onDiceRequestCancelled = _onDiceRequestCancell
 
 
 # ── Patch 13: index.html — a ?char= link really speaks as that character ───
-# Stock bug: ?char=Louis binds the Roll and Sheet tabs, but the Move tab's
+# Stock bug: ?char=Isamu binds the Roll and Sheet tabs, but the Move tab's
 # _selectedChar stays "Everybody" unless the kid taps their own name, so their
 # actions reached the DM as "[Everybody]: …". Bind it from the URL and show
 # only that character's tab on a bound iPad.
@@ -1443,6 +1443,7 @@ EXTRA_FILES = {               # kit file -> display-dir path (copied on every ap
     "table/speech_gate.py": "speech_gate.py",
     "table/invites.py": "invites.py",
     "table/transcript.py": "transcript.py",
+    "table/library.py": "library.py",
     "table/claude_spend.py": "claude_spend.py",
     "table/table_transcript.html": "templates/table_transcript.html",
     "table/table_tv.html": "templates/table_tv.html",

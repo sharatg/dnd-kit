@@ -145,7 +145,7 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   if (T.needsToken && !T.token) { location.href = '/?pick=1'; return; }
-  { const prev = T.seat() || {}; localStorage.setItem('dnd_table_seat', JSON.stringify({ seat: 'tv', gen: prev.gen || 0 })); }
+  { const prev = T.seat() || {}; localStorage.setItem(T.seatKey, JSON.stringify({ seat: 'tv', gen: prev.gen || 0 })); }
 
   let game = {}, stats = {}, mapActive = false, lastNpc = '';
   const local = {
@@ -179,6 +179,15 @@
 
   // Serial fetch chain: the server makes one clip at a time, so ask in order and
   // keep it busy — the next block's first sentence is fetched while this one plays.
+  // Another invite opened in this browser replaces the TV's sign-in. Say so; never switch voices over it.
+  let isLost = false;
+  function lost() {
+    if (isLost) return; isLost = true;
+    const d = document.createElement('div'); d.setAttribute('role', 'alert');
+    d.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99;padding:18px 24px;background:#7a2318;color:#fff;font:600 20px system-ui;text-align:center';
+    d.textContent = 'This TV was signed out, usually because a player link was opened in the same browser. Open the TV link again, and use a different browser for players.';
+    document.body.appendChild(d);
+  }
   let chain = Promise.resolve();
   function fetchPcm(text) {
     const p = chain.then(async () => {
@@ -189,6 +198,7 @@
         try { r = await fetch('/tts', { method: 'POST', headers: T.headers(), body: JSON.stringify({ text, voice }) }); }
         catch (_) { await new Promise(res => setTimeout(res, 2000)); continue; }
         if (r.status === 429 || r.status === 502 || r.status === 504) { await new Promise(res => setTimeout(res, 2500)); continue; }
+        if (r.status === 401 || r.status === 404) { lost(); throw new Error('sign-in'); }
         if (r.status === 503) serverTts = false;
         if (!r.ok) throw new Error('TTS ' + r.status);
         const buf = await r.arrayBuffer();
@@ -258,6 +268,7 @@
           try { pcm = await b.clips[i]; } catch (_) { pcm = null; }
           const show = () => { story.reveal(b.id, i); spoken(b.id, i); };
           if (pcm) { show(); await playPcm(pcm); }
+          else if (isLost) show();
           else { await browserSay(b.parts[i], show); }
           if (i < b.parts.length - 1 && (b.paras || []).some(pp => pp[pp.length - 1] === i)) await new Promise(r => setTimeout(r, PARA_PAUSE));
         }
@@ -427,7 +438,8 @@
 
   function hello() {
     return T.post('/game/hello', { device: T.device, seat: 'tv', voice: voiceReady(), label: 'TV', gen: T.gen() }).then(j => {
-      if (j && (j.kicked || j.rejoin || j._status === 403)) { T.leave(); return false; }
+      if (j && j.wrong) { lost(); return true; }
+      if (j && (j.kicked || j.rejoin || j._status === 403 || j._status === 401)) { T.leave(); return false; }
       return !!(j && j.ok);
     });
   }

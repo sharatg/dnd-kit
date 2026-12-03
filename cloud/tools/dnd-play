@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Open the cloud table's private console and sign the DM in for as long as this window stays open.
+# If the connection drops (sleep, Wi-Fi), it reconnects by itself.
+#   dnd-play              start a session (Ctrl-C to end; the Claude sign-in is then wiped from the server)
+#   dnd-play --set-token  save the token from `claude setup-token` on this PC (asked for, not shown)
+set -u
+F="$HOME/.config/claude-dnd/cloud-claude-token"
+if [ "${1:-}" = "--set-token" ]; then
+  mkdir -p "$(dirname "$F")"; read -rsp "Paste the token from 'claude setup-token' and press Enter: " T; echo
+  case "$T" in sk-ant-*) ;; *) echo "That doesn't look like a Claude token (it should start with sk-ant-)."; exit 1;; esac
+  ( umask 077; printf '%s\n' "$T" > "$F" ); echo "Saved to $F (only you can read it)."; exit 0
+fi
+[ -s "$F" ] || { echo "No token yet. Run 'claude setup-token', then 'dnd-play --set-token'."; exit 1; }
+trap 'echo; echo "Session ended."; exit 0' INT TERM
+echo "Connecting. Players use https://your-table.example.com with their invite links."
+while :; do
+  # The token, then a blank line every 20 s to keep the session open (that loop ends when ssh goes away).
+  ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=15 -L 5101:127.0.0.1:5101 \
+      dnd-server 'sudo /usr/local/bin/dnd-claude-session' < <(cat "$F"; while sleep 20; do echo || exit; done)
+  echo "$(date +%H:%M:%S) Connection lost. Reconnecting in 5 seconds (Ctrl-C to stop)..."
+  sleep 5
+done

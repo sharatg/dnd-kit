@@ -15,6 +15,7 @@ Pictures go to <campaign>/portraits/<slug>.png, where the TV and iPads look for 
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -62,7 +63,8 @@ def friendly(msg: str) -> str:
     if "no credits" in m or "billing" in m or "quota" in m:
         return "OpenAI says the account is out of credits. Add credits at platform.openai.com > Settings > Billing."
     if "does not exist" in m and "model" in m:
-        return "OpenAI doesn't know that image model. Check the model name in the console's Pictures settings."
+        mm = re.search(r"model '([^']+)'", msg)
+        return f"OpenAI doesn't know the image model {mm.group(1) + ' ' if mm else ''}(it may have been retired). Set the model in the console's Pictures settings, for example gpt-image-2."
     if "401" in m or "invalid api key" in m or "incorrect api key" in m:
         return "OpenAI rejected the API key. Save a new one in the console."
     if "safety" in m or "moderation" in m or "rejected" in m:
@@ -75,6 +77,10 @@ def slug(name: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in name.lower()).strip("-")[:60]
 
 
+# Image models OpenAI has withdrawn, and what to use instead (saved games may still name them).
+RETIRED = {"chatgpt-image-latest": "gpt-image-2"}
+
+
 def settings() -> dict:
     try:
         g = json.load(open(os.path.join(RT, "table_game.json"), encoding="utf-8"))
@@ -85,7 +91,7 @@ def settings() -> dict:
     except Exception:
         key = ""
     return {"key": key or os.environ.get("OPENAI_API_KEY", ""),
-            "model": os.environ.get("PORTRAIT_MODEL") or g.get("image_model") or "chatgpt-image-latest",
+            "model": RETIRED.get(m, m) if (m := os.environ.get("PORTRAIT_MODEL") or g.get("image_model") or "gpt-image-2") else m,
             "style": g.get("image_style") or "Storybook watercolor illustration",
             "quality": g.get("image_quality") if g.get("image_quality") in ("low", "medium", "high") else "medium",
             "rating": g.get("rating") or "kids",
@@ -109,14 +115,77 @@ def record_cost(s: dict, res: dict, scene: bool):
     """Add this picture to the spend record; None when the model's prices aren't known."""
     u = res.get("usage") or {}
     cost = None
-    if s["model"] == "chatgpt-image-latest" and u.get("output_tokens"):      # list prices, per million
-        cost = ((u.get("input_tokens") or 0) * 5 + u["output_tokens"] * 32) / 1e6
+    if s["model"] == "gpt-image-2" and u.get("output_tokens"):      # list prices, per million
+        cost = (((u.get("input_tokens_details") or {}).get("image_tokens") or 0) * 3 + (u.get("input_tokens") or 0) * 5 + u["output_tokens"] * 32) / 1e6
     try:
         import openai_voice
         openai_voice.record("scene" if scene else "portrait", cost, s["model"])
     except Exception as e:
         log(f"cost not recorded: {e}")
     return cost
+
+
+def named(who: str, text: str) -> bool:
+    """Is this character named in the text (full name, or first name)?"""
+    first = who.split()[0]
+    return bool(re.search(r"\b(" + re.escape(who.lower()) + "|" + re.escape(first.lower()) + r")\b", text))
+
+
+def photo_refs(camp: str, name: str, desc: str, scene: bool) -> list:
+    """[(name, file, kind)] reference pictures for this drawing, at most 4: the players' own photos ("photo"),
+    and for a scene, the saved picture of each named character who has one ("portrait": uploaded or drawn)."""
+    try:
+        import invites
+        have = invites.photos(camp)
+    except Exception as e:
+        log(f"photos not read: {e}")
+        have = {}
+    if not scene:
+        return [(name, have[name.lower()], "photo")] if name.lower() in have else []
+    text, out = f"{name} {desc}".lower(), []
+    pdir = os.path.join(DATA, "campaigns", camp, "portraits")
+    try:
+        idx = json.load(open(os.path.join(pdir, "index.json"), encoding="utf-8"))
+    except Exception:
+        idx = {}
+    for who, v in idx.items():               # a saved picture shows exactly how they look
+        f = os.path.join(pdir, (v or {}).get("file", "")) if isinstance(v, dict) else ""
+        if f and os.path.isfile(f) and named(who, text):
+            out.append((who, f, "portrait"))
+    for who, p in have.items():               # a player's photo, when their hero has no picture yet
+        if named(who, text) and not any(named(n, who.lower()) or n.lower() == who for n, _, _ in out) and p not in [x[1] for x in out]:
+            out.append((who.title(), p, "photo"))
+    return out[:4]
+
+
+def photo_prompt(refs: list) -> str:
+    out = ""
+    pics = [(i, n) for i, (n, _, k) in enumerate(refs, 1) if k == "portrait"]
+    photos = [(i, n) for i, (n, _, k) in enumerate(refs, 1) if k == "photo"]
+    if pics:
+        who = "; ".join(f"reference image {i} is {n}" for i, n in pics)
+        out += (f" Character references: {who}. Draw each of these characters so they are clearly the same person as in "
+                "their reference image: same face, hair, build, skin tone and usual outfit. Where the description disagrees about "
+                "their looks, follow the reference image; the description decides what they are doing and where. Use the "
+                "illustration style above, not the reference's style, and leave out any frames, text or watermarks from it.")
+    if photos:
+        who = "; ".join(f"reference photo {i} is the player of {n}" for i, n in photos)
+        out += (f" Reference photos of real people: {who}. Draw each of those characters with a recognisable likeness of their player's face "
+                "(face shape, features, skin tone, hair), as the fantasy character described and in the same illustration style. Where the "
+                "description contradicts the photo (species, age, hair, armour), follow the description. Do not copy the photo's clothes or "
+                "background.")
+    return out + " Show these people respectfully: fully clothed, never sexual, never gravely injured or humiliated."
+
+
+def multipart(fields: dict, files: list) -> tuple:
+    b = "----dnd" + os.urandom(12).hex()
+    out = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items())
+    for i, p in enumerate(files):
+        ext = os.path.splitext(p)[1].lower().lstrip(".")
+        ext, mime = {"png": ("png", "image/png"), "webp": ("webp", "image/webp")}.get(ext, ("jpg", "image/jpeg"))
+        out += (f'--{b}\r\nContent-Disposition: form-data; name="image[]"; filename="p{i}.{ext}"\r\nContent-Type: {mime}\r\n\r\n').encode()
+        out += open(p, "rb").read() + b"\r\n"
+    return out + f"--{b}--\r\n".encode(), "multipart/form-data; boundary=" + b
 
 
 SCENE_GAP = 180      # seconds between scenes the DM draws on its own (keeps the OpenAI bill sane)
@@ -157,15 +226,27 @@ def draw(camp: str, name: str, desc: str, force: bool = False, scene: bool = Fal
         have = os.path.join(out_dir, slug(name) + "." + ext)
         if os.path.exists(have) and not force:
             return f"exists: {have}"
-    body = json.dumps({"model": s["model"],
-                       "prompt": scene_prompt(name, desc, s) if scene else prompt_for(name, desc, s),
-                       "quality": s["quality"],
-                       "size": "1536x1024" if scene else "1024x1024", "n": 1}).encode()
-    req = urllib.request.Request("https://api.openai.com/v1/images/generations", data=body, method="POST",
+    ask = {"model": s["model"], "prompt": scene_prompt(name, desc, s) if scene else prompt_for(name, desc, s),
+           "quality": s["quality"], "size": "1536x1024" if scene else "1024x1024", "n": 1}
+    api = os.environ.get("DND_IMAGE_API", "https://api.openai.com/v1/images")
+    refs, res = photo_refs(camp, name, desc, scene), None
+    if refs:
+        try:
+            log(f"{camp} / {name}: references " + ", ".join(f"{n} ({k})" for n, _, k in refs))
+            body, ct = multipart(dict(ask, prompt=ask["prompt"] + photo_prompt(refs)), [p for _, p, _ in refs])
+            with urllib.request.urlopen(urllib.request.Request(api + "/edits", data=body, method="POST", headers={
+                    "Authorization": "Bearer " + s["key"], "Content-Type": ct}), timeout=240) as r:
+                res = json.load(r)
+        except Exception as e:                # refused or not supported: draw it the ordinary way
+            why = e.read()[:300].decode("utf-8", "replace") if isinstance(e, urllib.error.HTTPError) else str(e)
+            log(f"{camp} / {name}: photo not used ({why})")
+            refs = []
+    req = urllib.request.Request(api + "/generations", data=json.dumps(ask).encode(), method="POST",
                                  headers={"Authorization": "Bearer " + s["key"], "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=180) as r:
-            res = json.load(r)
+        if res is None:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                res = json.load(r)
     except urllib.error.HTTPError as e:
         try:
             why = json.load(e).get("error", {}).get("message", "")
@@ -206,7 +287,31 @@ def draw(camp: str, name: str, desc: str, force: bool = False, scene: bool = Fal
     return f"ok: {out}"
 
 
+def via_table() -> int:
+    """Run by the DM, who has no OpenAI key: ask the table to draw it."""
+    argv = sys.argv[1:]
+    plain = [a for a in argv if not a.startswith("--")]
+    stdin = sys.stdin.read() if ("--batch" in argv or len(plain) < 3) and sys.stdin is not None and not sys.stdin.isatty() else ""
+    try:
+        token = open(os.path.join(RT, ".token"), encoding="utf-8").read().strip()
+        req = urllib.request.Request("http://localhost:5001/dm/portrait", data=json.dumps({"argv": argv, "stdin": stdin}).encode(),
+                                     method="POST", headers={"X-DND-Token": token, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            j = json.loads(r.read().decode() or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            j = json.loads(e.read().decode() or "{}")
+        except Exception:
+            j = {"error": str(e)}
+    except Exception as e:
+        j = {"error": str(e)}
+    print((j.get("out") or j.get("error") or "no answer from the table").strip())
+    return 0 if j.get("ok") else 1
+
+
 def main() -> int:
+    if os.environ.get("DND_DM_VIA_TABLE") == "1":
+        return via_table()
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
     force = "--force" in flags

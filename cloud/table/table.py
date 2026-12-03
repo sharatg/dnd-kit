@@ -17,6 +17,8 @@ import hmac
 
 import json
 import os
+import re
+import sys
 import urllib.parse
 import secrets
 import threading
@@ -36,6 +38,7 @@ DEFAULTS = {
     "new_idea": "",                 # new campaign: the pitch
     "players": [],                  # new campaign: who is playing (heroes get made at the table)
     "module": None,                 # new campaign: uploaded adventure {path, name, size}
+    "libraries": [],                # reference libraries (a setting, lore) the DM may draw on, by id
     "tone": "adventurous",          # cozy | adventurous | spooky | silly
     "rating": "kids",               # kids (G) | pg | pg13 | r
     "difficulty": "standard",       # easy | standard | hard
@@ -49,7 +52,7 @@ DEFAULTS = {
     "narrate_tv": True,
     "sfx": True,
     "heroes": [],
-    "image_model": "chatgpt-image-latest",
+    "image_model": "gpt-image-2",
     "portraits": True,
     "image_style": "Storybook watercolor illustration, soft ink outlines, warm light, painted paper texture, friendly and expressive faces",              # make NPC pictures ahead of time
     "auto_host": True,              # the DM runs by itself in the background (host.py)
@@ -62,6 +65,7 @@ DEFAULTS = {
     "host_session": "",             # that DM's conversation id
     "host_campaign": "",            # campaign the conversation belongs to
     "host_created": False,          # has that conversation actually been created yet
+    "welcomed": [],                 # people the DM already knows are playing
     "host_sessions": {},            # per campaign: {"session": id, "created": bool}; each game keeps its own DM
     "gen": 1,                       # bumps when the live game switches campaign; screens from before must re-join
     "guidance": [],                 # owner's private notes to the DM: {id, text, when, standing, at, status}
@@ -72,7 +76,7 @@ DEFAULTS = {
 }
 EDITABLE = ("name", "campaign", "campaign_mode", "new_name", "new_idea", "players", "tone", "rating", "difficulty", "permissiveness",
             "dice", "voice", "voice_engine", "voice_openai", "hear_engine", "turn_seconds", "narrate_tv", "sfx", "heroes",
-            "image_model", "portraits", "image_style", "auto_host", "dm_effort", "scene_pics", "image_quality", "spend_cap", "claude_cap", "dm_memory")
+            "image_model", "portraits", "image_style", "auto_host", "dm_effort", "scene_pics", "image_quality", "spend_cap", "claude_cap", "dm_memory", "libraries")
 CHOICES = {
     "tone": {"cozy", "adventurous", "spooky", "silly"},
     "rating": {"kids", "pg", "pg13", "r"},
@@ -103,6 +107,11 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     lock = threading.Lock()
     devices: dict = {}          # device id -> {seat, heroes, ip, last, kicked}
     camp_root = Path(campaigns_dir)
+    import library
+    libs = library.Libraries(os.path.join(str(camp_root.parent), "libraries"))
+
+    def game_libs() -> list:
+        return [x for x in game.get("libraries") or [] if libs.exists(x)]
 
     def load() -> dict:
         try:
@@ -178,6 +187,9 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                     pass
             return "\n".join("[Everybody]: " + guidance_line(g) for g in held)
 
+        host.campaign = lambda: game.get("campaign", "")
+        host.libraries = lambda: game_libs()
+        host.annotate = lambda b: annotate_moves(b)
         host.take_guidance = _take_guidance
     except Exception as _e:   # the console still works; the DM just has to be hosted by hand
         print("  (table host disabled:", _e, ")")
@@ -275,7 +287,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             return list(game["players"])
         return list(game["heroes"])
 
-    app.dnd_player_names = lambda: tuple(game["players"]) if game["campaign_mode"] == "new" else ()
+    app.dnd_player_names = lambda: tuple(game["players"])      # someone without a hero may speak under their own name
 
     RATING_WORDS = {"kids": "Kids (G): no blood, no real scares, no swearing",
                     "pg": "PG: cartoon fights, mild peril", "pg13": "PG-13: real danger, mild language",
@@ -321,6 +333,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                                     "begun", "narrate_tv", "sfx", "voice", "heroes",
                                     "dice", "turn_seconds", "campaign_mode", "players")}
         out["seats"] = seats()
+        out["owners"] = {h: w for h, w in sheets().items() if w}     # hero -> the player named on its sheet
         out["voice"] = voice_now() or read_voice() or ""
         out["voice_engine"] = engine()
         out["hear_engine"] = game["hear_engine"] if hear_ready() else "device"
@@ -341,6 +354,18 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     # Scripts and the console use the full token. Joining with the game code only gives a
     # player token, which works on PLAYER_PATHS and nothing else. The console needs the PIN.
     player_token = hmac.new(lan_token.encode(), b"player", hashlib.sha256).hexdigest() if lan_token else ""
+    # The DM runs as another user and only gets this token: it works on DM_PATHS and nothing else.
+    dm_token = hmac.new(lan_token.encode(), b"dm", hashlib.sha256).hexdigest() if lan_token else ""
+    DM_PATHS = {"/chunk", "/stats", "/clear", "/health", "/dice-request", "/map/dm", "/map/state", "/dm/portrait"}
+    _dm_rt = os.environ.get("DND_DM_RUNTIME_DIR", "").strip()
+    if _dm_rt and dm_token:
+        try:
+            os.makedirs(_dm_rt, exist_ok=True)
+            with os.fdopen(os.open(os.path.join(_dm_rt, ".token"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w") as f:
+                f.write(dm_token)
+            os.chmod(os.path.join(_dm_rt, ".token"), 0o640)
+        except OSError as e:
+            print("  (table: could not write the DM token:", e, ")")
     console_cookies: dict = {}           # session -> expiry (a restart signs everyone out)
     pin_bad = {"n": 0, "until": 0.0}
     PIN_FILE = os.path.expanduser("~/.config/claude-dnd/console-pin")
@@ -446,6 +471,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     @app.before_request
     def tb_gate():
         g.player = False
+        g.dm = False
         # Only this computer (or an SSH tunnel to it) may talk to the table; refuse DNS-rebinding tricks.
         if request.host.rsplit(":", 1)[0] not in ("localhost", "127.0.0.1"):
             return "wrong host", 421
@@ -460,11 +486,43 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                     return player_tts()
                 if request.path == "/player-input/stage":
                     return player_move()
+        if given and dm_token and hmac.compare_digest(given.encode(), dm_token.encode()):
+            if request.path not in DM_PATHS and not re.fullmatch(r"/dice-request/[0-9a-f]{6,32}", request.path):
+                return jsonify({"ok": False, "error": "forbidden"}), 403
+            g.dm = True
+            request.environ["HTTP_X_DND_TOKEN"] = lan_token
+            if request.method == "GET" and request.path.startswith("/dice-request/"):
+                dm_waiting[request.path.rsplit("/", 1)[1][:24]] = time.time()     # the DM is still waiting on this roll
         if request.path == "/classic" and not console_ok():
             return redirect("/console")
         if request.path == "/audio-toggle" and request.method == "POST" and not (token_ok() or console_ok()):
             return jsonify({"ok": False, "error": "forbidden"}), 403
         return None
+
+    dm_waiting: dict = {}          # dice request id -> when the DM last checked on it
+
+    @app.after_request
+    def tb_rolls_for_dm(resp):
+        """The DM runs as another user and can't read our log: leave it the dice results, nothing else."""
+        if _dm_rt and request.path == "/player-input/dice" and resp.status_code == 200:
+            try:
+                p = os.path.join(_dm_rt, "text_log.json")
+                with os.fdopen(os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w", encoding="utf-8") as f:
+                    json.dump([e for e in (text_log() if text_log else []) if e.get("dice")][-40:], f)
+                os.chmod(p + ".tmp", 0o640)
+                os.replace(p + ".tmp", p)
+            except (OSError, TypeError, ValueError) as e:
+                print("  (table: could not pass a roll to the DM:", e, ")")
+        if request.path == "/player-input/dice" and resp.status_code == 200:
+            # A roll that comes in after the DM stopped waiting must not be lost: hand it over as a move.
+            b = request.get_json(force=True, silent=True) or {}
+            rid, who = str(b.get("request_id", ""))[:24], str(b.get("character", ""))[:50]
+            if rid and time.time() - dm_waiting.get(rid, 0) > 6 and game.get("status") == "live" and game.get("auto_host"):
+                got = next((e["text"] for e in reversed(text_log() if text_log else []) if e.get("dice") and str(e.get("text", "")).startswith(who)), "")
+                if got:
+                    queue_dm(f"(Table console) A roll came in after you had stopped waiting for it: {got}. "
+                             "Use this result now and carry on; do not ask for this roll again.")
+        return resp
 
     @app.after_request
     def tb_echo_move(resp):
@@ -486,6 +544,23 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     # ── invites (public players come in through the gateway with these) ──
     import invites as inv
 
+    def heartbeat() -> None:
+        """Travels the same road as the story, so a screen that stops hearing it knows its feed is dead."""
+        while True:
+            time.sleep(10)
+            try:
+                broadcast({"hb": 1})
+            except Exception:
+                pass
+    threading.Thread(target=heartbeat, daemon=True).start()
+
+    def sync_players() -> None:
+        """The people with a player invite for this game are its players; nothing else adds one."""
+        with lock:
+            game["players"] = inv.players(game.get("campaign", ""))
+            save()
+        push()
+
     def invite_link(token: str) -> str:
         return (os.environ.get("DND_PUBLIC_ORIGIN") or "https://YOUR-ADDRESS") + "/i#" + token
 
@@ -498,17 +573,23 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             op, iid = b.get("op"), str(b.get("id", ""))
             try:
                 if op == "add":
-                    _, t = inv.add(b.get("name", ""), b.get("role", "player"))
+                    _, t = inv.add(b.get("name", ""), b.get("role", "player"), game.get("campaign", "") if game["status"] == "live" else "")
+                    sync_players()
                     return jsonify({"ok": True, "link": invite_link(t)})
                 if op == "relink":
                     t = inv.relink(iid)
+                    sync_players()
                     return jsonify({"ok": bool(t), "link": invite_link(t) if t else ""})
+                if op == "delete":
+                    done = inv.delete(iid)
+                    sync_players()
+                    return jsonify({"ok": done})
                 if op == "revoke":
                     return jsonify({"ok": inv.revoke(iid)})
             except ValueError as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
             return jsonify({"ok": False, "error": "unknown"}), 400
-        return jsonify({"ok": True, "invites": inv.listing()})
+        return jsonify({"ok": True, "invites": inv.listing(game.get("campaign", ""))})
 
     # ── transcripts ──────────────────────────────────────────────────────
     import transcript as tr
@@ -669,6 +750,9 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 out["difficulty"] = game["difficulty"]
                 out["permissiveness"] = game["permissiveness"]
                 out["campaigns"] = campaigns()
+                on = {h.lower() for d in out["devices"] if d["online"] for h in d["heroes"]}
+                out["waiting"] = [i["name"] for i in inv.load()["invites"].values() if i.get("campaign") == game.get("campaign") and i["role"] == "player"
+                                  and not i["revoked"] and not on & {i["name"].lower(), *[h.lower() for h in i.get("heroes") or []]}]
                 out["voices"] = voices()
                 out["voice_local"] = game["voice"]
                 out["voice_openai"] = game["voice_openai"] or (oai.DEFAULT_VOICE if oai else "")
@@ -702,6 +786,8 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 out["new_idea"] = game["new_idea"]
                 m = game.get("module")
                 out["module"] = {"name": m["name"], "size": m["size"]} if m and os.path.exists(m["path"]) else None
+                out["libraries"] = game_libs()
+                out["library_list"] = libs.listing()
                 out["join_host"] = lan_host()
                 out["narrator_voice"] = read_voice() or ""
                 k = read_secrets().get("openai_api_key", "")
@@ -739,7 +825,12 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                     game[k] = max(0, min(600, int(v)))
                 except (TypeError, ValueError):
                     pass
-            elif k in ("heroes", "players"):
+            elif k == "libraries":
+                if isinstance(v, list):
+                    game[k] = [x for x in dict.fromkeys(str(i) for i in v) if libs.exists(x)][:8]
+            elif k == "players":
+                pass                              # players come from the invites, never from the form
+            elif k == "heroes":
                 if isinstance(v, list):
                     clean = []
                     for h in v:
@@ -798,8 +889,6 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             if game["campaign_mode"] == "new":
                 if not game["new_name"]:
                     return bad_start("Give the new campaign a name.")
-                if not game["players"]:
-                    return bad_start("Add at least one player.")
                 cid = slug(game["new_name"])
                 if not cid:
                     return bad_start("Pick a name with some letters in it.")
@@ -808,8 +897,8 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 fresh_campaign = prev_new != cid
                 game["campaign"] = cid
                 game["heroes"] = []
-            elif not game["heroes"]:
-                return bad_start("Pick at least one hero.")
+            elif not camp_ok(game["campaign"]):
+                return bad_start("Pick a campaign to continue, or choose Start a new campaign.")
             if not game["name"]:
                 game["name"] = game["new_name"] if game["campaign_mode"] == "new" else "Game night"
             if game["status"] != "live" or not game["code"]:
@@ -817,6 +906,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 game["begun"] = False
                 game["started_at"] = time.time()
             game["status"] = "live"
+            game["players"] = inv.players(game["campaign"])
             save()
             write_campaign_settings()
         switched = before.get("campaign") != game["campaign"]
@@ -906,6 +996,50 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         return "\n\n".join(out) + "\n"
     modules_dir = os.path.join(str(camp_root.parent), "modules")
 
+    @app.route("/libraries")
+    def tb_libraries():
+        if not token_ok() or g.player:
+            return bad("forbidden", 403)
+        return jsonify({"ok": True, "libraries": libs.listing(), "chosen": game_libs()})
+
+    @app.route("/library/upload", methods=["POST"])
+    def tb_library_upload():
+        """Add files to a library (made if new). Several files at once; each becomes entries + an index."""
+        if not token_ok() or g.player:
+            return bad("forbidden", 403)
+        files = [(f.filename, f.read(library.MAX_FILE + 1)) for f in request.files.getlist("files") if f and f.filename]
+        try:
+            m = libs.add(request.form.get("name", ""), files, secret=request.form.get("secret") == "1")
+        except ValueError as e:
+            return bad(str(e))
+        sl = library.slug(m["name"])
+        with lock:
+            if request.form.get("use") == "1" and sl not in game["libraries"]:
+                game["libraries"] = list(game["libraries"]) + [sl]
+                save()
+        return jsonify({"ok": True, "library": sl, "entries": m["entries"], "words": m["words"], "libraries": libs.listing(), "chosen": game_libs()})
+
+    @app.route("/library/remove", methods=["POST"])
+    def tb_library_remove():
+        """Take one file out of a library, or delete the whole library (no file given)."""
+        if not token_ok() or g.player:
+            return bad("forbidden", 403)
+        b = body()
+        sl = str(b.get("id", ""))
+        if not libs.exists(sl):
+            return bad("No such library.", 404)
+        with lock:
+            if game["status"] in ("live", "ending") and sl in game_libs() and not b.get("file"):
+                return bad("This game is using that library. End the game first.", 409)
+        if b.get("file"):
+            libs.remove_file(sl, str(b["file"]))
+        else:
+            libs.delete(sl)
+        with lock:
+            game["libraries"] = game_libs()
+            save()
+        return jsonify({"ok": True, "libraries": libs.listing(), "chosen": game_libs()})
+
     @app.route("/game/module", methods=["POST"])
     def tb_module():
         """Upload an adventure module (PDF, Word, Markdown or text) for a new campaign."""
@@ -994,14 +1128,27 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     def tb_begin():
         if not token_ok():
             return bad("forbidden", 403)
+        if not game["players"]:
+            return bad("Add at least one player under Players and invites first.")
         with lock:
             game["begun"] = True
-            save()
             seated = sorted({h for d in device_list() if d["online"] for h in d["heroes"]})
+            game["heroes_before"] = sorted({*sheets(), *shown()})      # heroes that existed before this session
+            game["welcomed"] = [n for n in game["players"] if n in seated]   # the rest are welcomed when they arrive
+            save()
             g = dict(game)
         import transcript
-        transcript.new_session(camp_root, g["campaign"])
+        try:
+            transcript.new_session(camp_root, g["campaign"])
+        except OSError as e:                  # never let the record stop a game
+            print("  (transcript not started:", e, ")")
+        here = [n for n in g["players"] if n in seated]
+        away = [n for n in g["players"] if n not in seated]
         who = ", ".join(seated) if seated else "nobody has joined on an iPad yet"
+        table_line = ((f"Players here now: {', '.join(here)}. " if here else
+                       "Nobody has joined yet: set things up and wait for the first player. ")
+                      + (f"Also invited but NOT here yet: {', '.join(away)}. Do not make heroes for them or ask them anything; "
+                         "the table will tell you when each one joins. " if away else ""))
         mod = g.get("module")
         if mod and not os.path.exists(mod.get("path", "")):
             mod = None
@@ -1009,19 +1156,46 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             msg = (f"(Table console) Start a NEW campaign called \"{g['new_name']}\" (folder name {g['campaign']}) "
                    f"from the uploaded adventure module {mod['path']} — import it with /dm:dnd import \"{mod['path']}\" {g['campaign']}. "
                    + (f"Extra wishes: {g['new_idea']}. " if g['new_idea'] else "")
-                   + f"Players at the table: {', '.join(g['players'])} (on iPads: {who}). "
+                   + table_line +
                    f"Settings: {settings_line()}. Tell the table it will take a few minutes to read the book, "
-                   "then help each player make their hero (use the module's suggestions if it has them), one question at a time, and begin.")
+                   "then help each player who is here make their hero (use the module's suggestions if it has them), one question at a time, and begin.")
         elif g["campaign_mode"] == "new":
             msg = (f"(Table console) Start a NEW campaign called \"{g['new_name']}\" (folder name {g['campaign']}). "
                    f"The idea: {g['new_idea'] or 'up to you; ask the players what they want'}. "
-                   f"Players at the table: {', '.join(g['players'])} (on iPads: {who}). "
+                   + table_line +
                    f"Settings: {settings_line()}. "
-                   "Create the campaign, then help each player make their hero right here at the table, "
+                   "Create the campaign, then help each player who is here make their hero right here at the table, "
                    "one question at a time, and begin the story.")
         else:
             msg = (f"(Table console) Begin. Load the campaign {g['campaign']} and continue where we left off. "
-                   f"Heroes tonight: {', '.join(g['heroes'])} (on iPads: {who}). Settings: {settings_line()}.")
+                   f"Heroes tonight: {', '.join(g['heroes'])} (on iPads: {who}). Settings: {settings_line()}. "
+                   "Anyone connected under a name that is not a hero is a person without one yet: ask which hero is theirs, "
+                   "or help them make a new one and bring it into the story.")
+        chosen = [(x, libs.meta(x)) for x in g.get("libraries") or [] if libs.exists(x)]
+        if chosen:
+            msg += (" Reference libraries for this game (the world's lore, not a script): "
+                    + "; ".join(f"\"{m['name']}\", index at {os.path.join(libs.root, x, 'index.md')}" for x, m in chosen)
+                    + ". Read each index before the story starts. Draw places, people, history, names and customs from them, "
+                    "read an entry before using its details, and use Grep in the entries folder to find a name. Entries marked SECRET "
+                    "are for you alone. Where a library and the module disagree, the module wins for the story, the library for the world.")
+            if g["campaign_mode"] == "new" and not mod:
+                msg += (" There is no module: set this new campaign in the library's world. From the index and the entries, pick "
+                        "a fitting starting region and situation, build the campaign's arc, factions, places and opening adventure "
+                        "out of that world (follow the idea above, including its scale and the heroes' starting level), and save "
+                        "it all as the new campaign's files. Make the heroes belong to that world too.")
+        if g["campaign_mode"] == "new":
+            msg += (" Introduce the game before anything else happens. Once the campaign is ready, and BEFORE making heroes, "
+                    "welcome the table and paint the world in a few short spoken paragraphs: where this is, what kind of place "
+                    "it is, what people there care about or fear, and the trouble that is stirring, so the players can make "
+                    "heroes who belong in it. Only what an ordinary person there would know; no secrets. Draw a scene picture "
+                    "of the world or the starting place to go with it. Then, when the heroes are made, open the story by "
+                    "setting the scene: where the heroes are right now, what they see, hear and smell, and why they are here, "
+                    "ending on something for them to do.")
+        else:
+            msg += (" Open the session with an introduction before play resumes: a short \"the story so far\" (the world and "
+                    "the trouble in a sentence or two, then what the heroes have done and learned), then set the scene: where "
+                    "the heroes are right now, who is with them, and what they were about to do, with a scene picture, ending "
+                    "on a question to the players.")
         if host and host.enabled:
             host.arm()
         begin_story(msg)
@@ -1042,9 +1216,31 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             write_campaign_settings()
         if host:
             host.stop()
+        if clear_inputs:                   # no roll or move left over for the next session
+            try:
+                clear_inputs()
+            except Exception as e:
+                print("  (table: clearing inputs failed:", e, ")")
         push()
 
     def _after_turn(ok: bool) -> None:
+        if ok:
+            fill_scores()
+        # A hero that was written down but never sent to the screens leaves its player stuck: ask the DM to finish it.
+        if ok and game.get("status") == "live":
+            up = {n.lower() for n in shown()}
+            tried = game.setdefault("hero_nudges", {})
+            files = {h.lower() for h in sheets()}
+            late = [h for h in shown() if h.lower() not in files and tried.get(game["campaign"] + "/" + h, 0) < 2] + [h for h in sheets() if h.lower() not in up and tried.get(game["campaign"] + "/" + h, 0) < 2
+                    and (game["campaign_mode"] == "new" or h in game["heroes"] or sheets()[h] in game["players"])]
+            if late:
+                for h in late:
+                    tried[game["campaign"] + "/" + h] = tried.get(game["campaign"] + "/" + h, 0) + 1
+                with lock:
+                    save()
+                queue_dm(f"(Table console) These heroes are only half made (no saved sheet, or not on the players' screens): {', '.join(late)}. Finish each "
+                         f"one now without restarting the story: save the complete sheet to {camp_root / game['campaign']}/characters/<Hero>.md (with its **Player:** line), push the full hero with "
+                         "push_stats.py --json, and then carry on from where you were.")
         if game.get("status") == "ending":     # the wrap-up turn is done (or failed): finish ending
             finish_end()
     if host:
@@ -1073,6 +1269,32 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             return jsonify({"ok": True, "saving": True})
         finish_end()
         return jsonify({"ok": True, "saved": False})
+
+    @app.route("/game/campaign/delete", methods=["POST"])
+    def tb_campaign_delete():
+        if not admin_ok() or g.dm:
+            return bad("forbidden", 403)
+        cid = str(body().get("campaign", ""))
+        if not camp_ok(cid):
+            return bad("No such campaign.", 404)
+        with lock:
+            if game["status"] in ("live", "ending") and game.get("campaign") == cid:
+                return bad("That campaign is being played. End the session first.", 409)
+            trash = os.path.join(os.path.dirname(state_file), "trash")
+            os.makedirs(trash, mode=0o700, exist_ok=True)
+            try:
+                os.rename(camp_root / cid, os.path.join(trash, f"{cid}-{time.strftime('%Y%m%d-%H%M%S')}"))
+            except OSError as e:
+                return bad(f"Could not delete it: {e}", 500)
+            inv.delete_campaign(cid)
+            (game.get("host_sessions") or {}).pop(cid, None)      # a new campaign of this name starts clean
+            if game.get("campaign") == cid:
+                game.update({"campaign": "", "heroes": [], "players": [], "new_name": "", "new_idea": ""})
+                if host:
+                    host.stop()
+            save()
+        push()
+        return jsonify({"ok": True})
 
     @app.route("/game/kick", methods=["POST"])
     def tb_kick():
@@ -1118,6 +1340,100 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         return jsonify({"ok": True, "token": player_token, "heroes": heroes, "name": name, "gen": game.get("gen", 1),
                         "new_campaign": game["campaign_mode"] == "new"})
 
+    def sheets() -> dict:
+        """{hero: the player named on the sheet} for the campaign being played."""
+        out, d = {}, camp_root / (game.get("campaign") or "-") / "characters"
+        for p in sorted(d.glob("*.md")) if d.is_dir() else []:
+            if p.name.startswith((".", "_")):
+                continue
+            try:
+                m = re.search(r"^[\s*\-]*Player:?\**:?\s*(.+?)[\s*]*$", p.read_text(encoding="utf-8")[:4000], re.M | re.I)
+            except OSError:
+                continue
+            out[p.stem] = m.group(1).strip() if m else ""
+        return out
+
+    def shown() -> list:
+        return [p.get("name") for p in (get_stats() or {}).get("players", []) if p.get("name")]
+
+    def fill_scores() -> None:
+        """Heroes on screen without ability scores: copy them from the saved sheet (STR 10, DEX 15 ...)."""
+        d = camp_root / (game.get("campaign") or "-") / "characters"
+        for p in (get_stats() or {}).get("players", []):
+            name = p.get("name") or ""
+            if not name or p.get("ability_scores") or not (d / (name + ".md")).is_file():
+                continue
+            try:
+                text = (d / (name + ".md")).read_text(encoding="utf-8")[:20000]
+            except OSError:
+                continue
+            got = {}
+            for k in ("str", "dex", "con", "int", "wis", "cha"):
+                m = re.search(r"\b" + k + r"[a-z]*\b[\s*:|]*(\d{1,2})\b", text, re.I)
+                if m:
+                    v = int(m.group(1))
+                    got[k] = {"score": v, "mod": f"{(v - 10) // 2:+d}"}
+            if len(got) == 6:
+                try:
+                    app.test_client().post("/stats", json={"players": [{"name": name, "ability_scores": got}]},
+                                           headers={"X-DND-Token": lan_token})
+                except Exception as e:
+                    print("  (table: could not fill ability scores:", e, ")")
+
+    def heroes_of(person: str) -> list:
+        on_file, up = {h.lower(): w.lower() for h, w in sheets().items()}, shown()
+        named = [n for n in up if on_file.get(n.lower()) == person.lower()]
+        if named:
+            return named
+        # The DM forgot the Player line: work it out, but only for heroes made during this session.
+        inv_now = [i for i in inv.load()["invites"].values() if i.get("campaign") == game.get("campaign") and i["role"] == "player" and not i["revoked"]]
+        taken = {h.lower() for i in inv_now for h in i.get("heroes") or []} | {h.lower() for d in devices.values() for h in d["heroes"]}
+        people = {i["name"].lower() for i in inv_now}
+        old = {h.lower() for h in game.get("heroes_before") or []}
+        # Never hand out a hero whose sheet already names a player: it is somebody else's.
+        free = [n for n in up if n.lower() not in taken | old | people and not on_file.get(n.lower())]
+        waiting = [i["name"].lower() for i in inv_now if not i.get("heroes") and i["name"].lower() not in on_file.values()]
+        if person.lower() not in waiting:
+            return []
+        if len(free) == 1 and len(waiting) == 1:
+            return free
+        said = {}                                # who has used the hero's name in their own words
+        for e in (text_log() if text_log else []):
+            if e.get("player") and e.get("text"):
+                said.setdefault(str(e["player"]).lower(), []).append(str(e["text"]).lower())
+        for n in free:
+            who = [p for p in waiting if any(re.search(r"\b" + re.escape(n.lower().split()[0]) + r"\b", t) for t in said.get(p, []))]
+            if who == [person.lower()]:
+                return [n]
+        return []
+
+    ROLL_WORD = re.compile(r"\b(roll(?:ed|s)?|nat(?:ural)?|d20)\b", re.I)
+    ROLL_NUM = re.compile(r"\b([1-9]|[12]\d|30)\b")
+
+    def annotate_moves(batch: str) -> str:
+        """A player who types their own roll result: remind the DM that only real dice count."""
+        notes = []
+        for line in batch.splitlines():
+            m = re.match(r"\[([^\]]{1,60})\]:\s*(.*)", line)
+            if not m or m.group(1) == "Everybody":
+                continue
+            who, text = m.group(1), m.group(2)
+            if ROLL_WORD.search(text) and ROLL_NUM.search(text):
+                notes.append(f"(Table console) {who} typed a dice result. Players cannot report their own rolls, so that number "
+                             "is not a roll: do not use it. Only results from your dice requests count. If they already rolled it on "
+                             "their screen, use that real result; otherwise request the roll now with send.py --dice-request.")
+        return batch + ("\n" + "\n".join(notes) if notes else "")
+
+    def queue_dm(text: str) -> None:
+        """Hand the DM a message without waiting for (or overwriting) anybody's move."""
+        qf = os.path.join(os.path.dirname(state_file), ".input_queue")
+        try:
+            prev = open(qf, encoding="utf-8").read().strip() if os.path.exists(qf) else ""
+            with open(qf, "w", encoding="utf-8") as f:
+                f.write((prev + "\n" if prev else "") + "[Everybody]: " + text)
+        except OSError as e:
+            print("  (table: could not tell the DM:", e, ")")
+
     @app.route("/game/hello", methods=["POST"])
     def tb_hello():
         if not token_ok():
@@ -1148,9 +1464,25 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                             "last": time.time(), "kicked": False, "voice": voice,
                             "label": str(b.get("label", ""))[:40]}
             st = game["status"]
+            # Somebody new sat down in the middle of the story: tell the DM once, so they get a hero.
+            new = [h for h in heroes if h in game["players"] and h not in (game.get("welcomed") or [])] \
+                if st == "live" and game.get("begun") else []
+            if new:
+                game["welcomed"] = list(game.get("welcomed") or []) + new
+                save()
+        for n in new:
+            queue_dm(f"(Table console) A new player, {n}, has just joined in the middle of the game and has no hero yet. "
+                        "Welcome them in one line. If an existing hero nobody is playing is theirs, they can pick it on their own screen. "
+                        "Otherwise help them make a new hero at the party's level, one short question at a time, while the others keep "
+                        "playing; save the character, push it to the display, and bring it into the story at the next natural moment.")
         if changed:
             push()
-        return jsonify({"ok": True, "status": st})
+        out = {"ok": True, "status": st}
+        if seat == "hero" and len(heroes) == 1 and heroes[0] in game["players"]:
+            own = heroes_of(heroes[0])
+            if own:
+                out["mine"] = own[:1]
+        return jsonify(out)
 
     @app.route("/game/spoken", methods=["POST"])
     def tb_spoken():
@@ -1203,6 +1535,29 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             return send_from_directory(str(d), f"{sl}.png", max_age=60)
         abort(404)
 
+    @app.route("/dm/portrait", methods=["POST"])
+    def tb_dm_portrait():
+        """The DM asks for a picture; this process (which holds the OpenAI key) draws it."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        b = body()
+        argv = b.get("argv") or []
+        if (not isinstance(argv, list) or not 1 <= len(argv) <= 8 or any(not isinstance(a, str) or len(a) > 700 for a in argv)
+                or any(a.startswith("--") and a not in ("--scene", "--batch", "--background", "--force", "--asked") for a in argv)):
+            return bad("bad request")
+        camp = os.path.basename(argv[0].rstrip("/"))
+        if camp != game.get("campaign") or not (camp_root / camp).is_dir():
+            return bad("That is not the campaign being played.")
+        argv = [camp] + [a for a in argv[1:] if a != "--background"] + ["--background"]
+        import subprocess as _sp
+        try:
+            r = _sp.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "portrait.py"), *argv],
+                        input=str(b.get("stdin") or "")[:20000], capture_output=True, text=True, timeout=20,
+                        env={k: v for k, v in os.environ.items() if k != "DND_DM_VIA_TABLE"})
+        except Exception as e:
+            return bad(f"could not start the picture: {e}", 500)
+        return jsonify({"ok": r.returncode == 0, "out": (r.stdout or r.stderr or "")[-2000:]})
+
     @app.route("/game/show", methods=["POST"])
     def tb_show():
         """Put a drawn scene on the TV (called by portrait.py when a scene is ready)."""
@@ -1228,6 +1583,25 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             del notices[:-8]
             broadcast({"table_notice": {"text": text}})
         return jsonify({"ok": True})
+
+    spell_list = []
+
+    @app.route("/srd-spells")
+    def tb_srd_spells():
+        """Every SRD spell in short form (name, level, school, classes, casting facts) for the players' Spells tab.
+        The full text comes from /srd-lookup when a spell is opened."""
+        if not spell_list:
+            try:
+                src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "dnd5e_srd.json")
+                for x in json.load(open(src, encoding="utf-8")).get("spells", []):
+                    spell_list.append({"n": x["name"], "l": int(x.get("level") or 0), "s": x.get("school", ""),
+                                       "c": x.get("classes", []), "t": x.get("casting_time", ""), "r": x.get("range", ""),
+                                       "d": x.get("duration", ""), "k": bool(x.get("concentration")), "w": bool(x.get("ritual"))})
+            except (OSError, ValueError, KeyError) as e:
+                return jsonify({"spells": [], "error": f"SRD not available ({e})"})
+        r = jsonify({"spells": spell_list})
+        r.headers["Cache-Control"] = "private, max-age=3600"
+        return r
 
     @app.route("/portraits")
     def tb_portraits():
@@ -1329,6 +1703,25 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         idx[name] = {"file": f"{sl}.{ext}", "source": "uploaded", "drawn": time.strftime("%Y-%m-%d %H:%M")}
         (d / "index.json").write_text(json.dumps(idx, indent=2), encoding="utf-8")
         return jsonify({"ok": True, "name": name})
+
+    @app.route("/game/portrait/redraw", methods=["POST"])
+    def tb_portrait_redraw():
+        """Redraw heroes whose player has given a photo (called by the gateway)."""
+        if not admin_ok() or g.dm:
+            return bad("forbidden", 403)
+        b = body()
+        camp, names = str(b.get("campaign", "")), [str(n)[:60] for n in (b.get("names") or [])][:4]
+        if not camp_ok(camp) or camp != game.get("campaign"):
+            return bad("not this game", 409)
+        idx = {k.lower(): (k, v) for k, v in read_index(camp_root / camp / "portraits").items() if isinstance(v, dict)}
+        jobs = [(idx[n.lower()][0], idx[n.lower()][1].get("description", "")) for n in names
+                if n.lower() in idx and idx[n.lower()][1].get("source") != "uploaded"]
+        jobs = [(n, d) for n, d in jobs if d]
+        if jobs:
+            import subprocess as _sp
+            _sp.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "portrait.py"), camp, "--batch", "--background", "--force"],
+                    input="\n".join(f"{n} | {d}" for n, d in jobs), capture_output=True, text=True, timeout=20)
+        return jsonify({"ok": True, "drawing": [n for n, _ in jobs]})
 
     @app.route("/game/portrait/delete", methods=["POST"])
     def tb_portrait_delete():
