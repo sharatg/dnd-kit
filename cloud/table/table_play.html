@@ -793,6 +793,7 @@
   setInterval(() => { story.releaseStale(30000); updateWait(); }, 3000);
 
   // ── sending a move ──────────────────────────────────────────────────
+  let dmBusy = false;      // the DM is working on a turn: a move sent now waits for the next one
   async function send() {
     const text = $('move').value.trim(); if (!text) { $('move').focus(); return; }
     $('send').disabled = true; $('status').textContent = 'Sending…';
@@ -800,7 +801,8 @@
     if (r._status === 202) { $('status').textContent = 'Waiting for the grown-up to let this iPad in'; $('send').disabled = false; return; }
     if (r._status >= 200 && r._status < 300) {
       await T.post('/player-input/ready', { character: sel, ready: true });
-      $('move').value = ''; $('move').blur(); $('status').textContent = 'Sent! The DM will answer soon.';
+      $('move').value = ''; $('move').blur();
+      $('status').textContent = dmBusy ? 'Held until the DM finishes this turn. Sending again replaces it.' : 'Sent! The DM will answer soon.';
     } else $('status').textContent = 'Did not send (' + (r._status || 'no Wi-Fi') + '). Tap Send again.';
     $('send').disabled = false;
   }
@@ -1032,7 +1034,7 @@
     if (p.dice_request) wantRoll(p.dice_request);
     if (p.dice_request_cancelled) cancelRoll(p.dice_request_cancelled);
     if (p.dice_pending !== undefined) { const live = new Set((p.dice_pending || []).map(x => x.request_id)); rollQ.filter(x => !live.has(x.req.request_id)).forEach(x => cancelRoll(x.req.request_id)); }
-    if (p.dm_processing) $('status').textContent = 'The DM has your move';
+    if (p.dm_processing) { dmBusy = true; $('status').textContent = 'The DM has your move'; }
     if (p.text || p.inspiration_award || p.xp_award || p.milestone_award) {
       const b = story.add(p, false);
       if (b && (b.kind === 'dm' || b.kind === 'npc')) $('status').textContent = '';
@@ -1040,7 +1042,9 @@
     }
     if (p.table_host) {
       const h = p.table_host;
+      dmBusy = h.state === 'thinking';
       if (h.state === 'thinking') $('status').textContent = 'The DM: ' + (h.detail || 'thinking…');
+      else if (h.state === 'waiting' && /^Waiting a moment for /.test(h.detail || '')) $('status').textContent = 'The DM: ' + h.detail;
       else if (h.state === 'error') $('status').textContent = 'The DM is stuck. Ask the grown-up to check the console.';
       else if (/^The DM: /.test($('status').textContent)) $('status').textContent = '';
     }

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -22,6 +23,8 @@ import uuid
 from typing import Callable, Optional
 
 TURN_TIMEOUT = 25 * 60          # one DM turn may wait on dice rolls; give it room
+GATHER_SECS = float(os.environ.get("DND_GATHER_SECS") or 20)   # after the first move, wait this long for the other heroes' moves
+MOVE_RE = re.compile(r"\[([^\]]{1,60})\]:\s*(.*)")
 
 
 def rules(display_dir: str, data_dir: str) -> str:
@@ -127,7 +130,14 @@ class Host:
         self.armed = False               # Begin the story pressed: turns may run
         self.session: Optional[str] = None
         self.started = False             # has the conversation been created yet
-        self.pending: list[str] = []
+        self.pending: list[str] = []     # console lines for the DM, in the order they came
+        # One move per hero: sending again replaces it, so nobody can flood the DM.
+        self.moves: dict[str, str] = {}  # hero (lower case) -> "[Hero]: what they do"
+        self.first_move = 0.0            # when the oldest waiting move came in
+        self.idle_since = time.time()    # when the DM last finished a turn
+        self.gather_secs = GATHER_SECS
+        self.expected: Optional[Callable[[], list]] = None   # heroes whose moves end the wait early
+        self._gather_note = ""
         self.busy = False
         self.proc: Optional[subprocess.Popen] = None
         self.state = "off"               # off | waiting | thinking | error
@@ -178,6 +188,7 @@ class Host:
             self.enabled = False
             self.armed = False
             self.pending.clear()
+            self.moves.clear()
             p = self.proc
         if p and p.poll() is None:
             try:
@@ -205,6 +216,31 @@ class Host:
             pass
 
     # ── the loop ────────────────────────────────────────────────────────
+    def _take(self, content: str) -> None:
+        """Sort what the display queued: console lines in order, one latest move per hero. Call with the lock."""
+        for line in content.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            m = MOVE_RE.match(line)
+            if m and not (m.group(1) == "Everybody" and "(Table console)" in m.group(2)):
+                key = m.group(1).strip().lower()
+                if not self.moves:
+                    self.first_move = time.time()
+                if key in self.moves:
+                    self._log(f"MOVE REPLACED ({m.group(1)}): {self.moves[key][:200]}")
+                self.moves[key] = line
+            else:
+                self.pending.append(line)
+
+    def _waiting_for(self, want: list) -> list:
+        """Heroes we still wait for before the moves go in ([] = go now). Call with the lock."""
+        if not self.moves:
+            return []
+        if time.time() - max(self.first_move, self.idle_since) >= self.gather_secs:
+            return []
+        return [n for n in want if n.lower() not in self.moves]
+
     def _watch(self) -> None:
         while True:
             time.sleep(0.7)
@@ -212,29 +248,47 @@ class Host:
                 continue
             try:
                 if os.path.exists(self.qfile):
-                    with open(self.qfile, encoding="utf-8") as f:
+                    taking = self.qfile + ".taking"     # move it aside first: a move written meanwhile starts a new file
+                    os.replace(self.qfile, taking)
+                    with open(taking, encoding="utf-8") as f:
                         content = f.read().strip()
-                    os.unlink(self.qfile)
+                    os.unlink(taking)
                     if content:
                         with self.lock:
-                            self.pending.append(content)
+                            self._take(content)
                         try:
                             self.consumed()
                         except Exception:
                             pass
             except OSError:
                 pass
+            want = []
+            if self.moves and self.expected:          # asked outside our lock: it takes the table's
+                try:
+                    want = [str(n) for n in self.expected() if n]
+                except Exception:
+                    want = []
             with self.lock:
-                why = ""
-                if self.enabled and self.armed and self.pending and not self.busy and self.blocked:
+                why, wait = "", []
+                have = bool(self.pending or self.moves)
+                if self.enabled and self.armed and have and not self.busy and self.blocked:
                     why = self.blocked()
-                go = self.enabled and self.armed and self.pending and not self.busy and not why
+                if self.enabled and self.armed and have and not self.busy and not why:
+                    wait = self._waiting_for(want)
+                go = self.enabled and self.armed and have and not self.busy and not why and not wait
                 if why and self.detail != why:
                     self._set("error", why)
+                note = ("Waiting a moment for " + ", ".join(wait)) if wait else ""
+                if note != self._gather_note:
+                    self._gather_note = note
+                    if note or self.state == "waiting":
+                        self._set("waiting", note or "Waiting for the players")
                 if go:
-                    # console instructions (like Begin) go first, then the players' moves
-                    batch = "\n".join(sorted(self.pending, key=lambda c: 0 if "(Table console)" in c else 1))
+                    # console instructions (like Begin) go first, then one move per hero
+                    lines = sorted(self.pending, key=lambda c: 0 if "(Table console)" in c else 1) + list(self.moves.values())
+                    batch = "\n".join(lines)
                     self.pending.clear()
+                    self.moves.clear()
                     if self.annotate:
                         try:
                             batch = self.annotate(batch)
@@ -398,7 +452,8 @@ class Host:
             self.proc = None
             with self.lock:
                 self.busy = False
-                more = bool(self.pending)
+                self.idle_since = time.time()
+                more = bool(self.pending or self.moves)
         if self.after_turn and not more:
             try:
                 self.after_turn(ok)

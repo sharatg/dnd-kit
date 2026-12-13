@@ -176,6 +176,10 @@ n1 = len(open(H + "/fake_prompts.log").readlines())
 open(RT + ".input_queue", "a").write("[Ash]: I rolled it, it was a 20\n"); time.sleep(5); st = []
 tp = [json.loads(x)["p"] for x in open(H + "/fake_prompts.log")][n1:] + [str(st)]
 ok("a typed roll is flagged to the DM as not a roll", any("typed a dice result" in x and "it was a 20" in x for x in tp), tp)
+n2 = len(open(H + "/fake_prompts.log").readlines())
+open(RT + ".input_queue", "a").write("[Ash]: flood one\n[Ash]: flood two\n[Bea]: I keep watch\n[Ash]: flood three\n"); time.sleep(5)
+fp = [json.loads(x)["p"] for x in open(H + "/fake_prompts.log")][n2:]
+ok("one move per hero per turn: the latest wins", len(fp) == 1 and "flood three" in fp[0] and "flood one" not in fp[0] and "flood two" not in fp[0] and "[Bea]: I keep watch" in fp[0], fp)
 ok("the DM pass still opens nothing else", all(D5(m, p, {} if m == "POST" else None)[0] == 403 for m, p in [("POST", "/game/start"), ("GET", "/invites"), ("POST", "/game/apikey"), ("POST", "/device/approve"), ("GET", "/game?admin=1")]))
 T("POST", "/game/save", {"claude_cap": .5}); k = len(open(H + "/fake_prompts.log").readlines())
 import base64

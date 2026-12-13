@@ -198,6 +198,19 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         host.libraries = lambda: game_libs()
         host.annotate = lambda b: annotate_moves(b)
         host.take_guidance = _take_guidance
+
+        def _expected():
+            """Heroes whose moves end the short wait before a turn: the one whose turn it is in a fight,
+            otherwise every hero with a screen open right now."""
+            now = time.time()
+            up = {h.lower(): h for h in shown()}
+            with lock:
+                here = {up[h.lower()] for d in devices.values() if d["seat"] == "hero" and not d.get("kicked")
+                        and now - d["last"] < ONLINE_SECS for h in d["heroes"] if h.lower() in up}
+            cur = str(((get_stats() or {}).get("turn_order") or {}).get("current") or "")
+            mine = [h for h in here if h.lower() == cur.lower()]
+            return mine or sorted(here)
+        host.expected = _expected
     except Exception as _e:   # the console still works; the DM just has to be hosted by hand
         print("  (table host disabled:", _e, ")")
 

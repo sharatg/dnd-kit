@@ -1487,6 +1487,12 @@ def index():'''
 APP_CLASSIC_NEW = f'''@app.route("/classic")   # {MARK}-TABLE: "/" is now the join page (table.py)
 def index():'''
 
+# Two moves ready within the host's poll used to overwrite each other in the queue file: append instead.
+APP_QAPPEND_OLD = '''        with open(QUEUE_FILE, "w", encoding="utf-8") as f:
+            f.write(content)'''
+APP_QAPPEND_NEW = '''        with open(QUEUE_FILE, "a", encoding="utf-8") as f:   # DND-MODS-QAPPEND: never drop a waiting move
+            f.write(content + "\\n")'''
+
 APP_TABLE_OLD = '''# ─── Main ─────'''
 APP_TABLE_NEW = f'''# ── {MARK}-TABLE: console, join, TV and hero pages (table.py) ──
 try:
@@ -2052,6 +2058,7 @@ PATCHES = {
         ("replace", APP_DUAL_OLD, APP_DUAL_NEW),
         ("replace", APP_CLASSIC_OLD, APP_CLASSIC_NEW),
         ("replace", APP_TABLE_OLD, APP_TABLE_NEW),
+        ("replace", APP_QAPPEND_OLD, APP_QAPPEND_NEW),
     ],
     "templates/index.html": [
         ("replace", HTML_META_OLD, HTML_META_NEW),
