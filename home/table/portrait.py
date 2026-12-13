@@ -93,16 +93,22 @@ def settings() -> dict:
             "scenes": g.get("scene_pics", "key")}
 
 
+# Image models turn any named character into a person. Say plainly that animals stay animals.
+KIND = ("Draw every creature as exactly the kind of being the description says. An animal or beast is a real animal "
+        "with its natural body and proportions, not a person with an animal's head, "
+        "and wears no clothes unless the description says so. ")
+
+
 def scene_prompt(caption: str, desc: str, s: dict) -> str:
     return (f"Illustration of a moment from a tabletop adventure, titled \"{caption}\": {desc.strip()}. "
             f"Style: {s['style']}. Wide cinematic composition, expressive characters. "
-            f"No text, letters, captions or watermarks. Fully clothed, no nudity. {RATING.get(s['rating'], RATING['kids'])}")
+            f"No text, letters, captions or watermarks. {KIND}No nudity: people are clothed. {RATING.get(s['rating'], RATING['kids'])}")
 
 
 def prompt_for(name: str, desc: str, s: dict) -> str:
     return (f"Character portrait of {name}: {desc.strip()}. "
-            f"Style: {s['style']}. Head and shoulders, one character, centered, plain softly lit background. "
-            f"No text, letters, captions or watermarks. Fully clothed, no nudity. {RATING.get(s['rating'], RATING['kids'])}")
+            f"Style: {s['style']}. Head and shoulders (for an animal, its head and upper body), one character, centered, plain softly lit background. "
+            f"No text, letters, captions or watermarks. {KIND}No nudity: people are clothed. {RATING.get(s['rating'], RATING['kids'])}")
 
 
 def record_cost(s: dict, res: dict, scene: bool):

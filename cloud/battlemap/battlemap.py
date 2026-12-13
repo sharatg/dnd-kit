@@ -476,10 +476,20 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             return "Forbidden", 403
         d = request.get_json(force=True, silent=True) or {}
         op = d.get("op")
+        players = [p for p in (get_stats() or {}).get("players", []) if isinstance(p, dict) and p.get("name")]
+        side = {p["name"].lower(): ("ally" if p.get("companion") else "pc") for p in players}
+
+        def fix_sides():
+            """A hero on the map is always a hero, a companion always an ally, however the DM placed them."""
+            for t in bm.s["tokens"]:
+                k = side.get(t["name"].lower())
+                if k and t.get("kind") != k:
+                    t["kind"] = k
         with bm.lock:
             if op == "load":
-                party = [p.get("name") for p in (get_stats() or {}).get("players", []) if p.get("name")]
+                party = [p["name"] for p in players if not p.get("companion")]
                 bm.load_map(d["map"], keep_tokens=bool(d.get("keep_tokens")), party=party)
+                fix_sides(); bm._changed()
                 return jsonify({"ok": True, "msg": f"Loaded {d['map'].get('title', d['map'].get('name'))}"})
             if op in ("show", "hide"):
                 bm.s["active"] = (op == "show")
@@ -497,7 +507,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 c = parse_cell(d.get("cell", ""))
                 if not c:
                     return _err("Bad cell (use like C4).")
-                t = bm.place(d["name"], c[0], c[1], kind=d.get("kind", "enemy"),
+                t = bm.place(d["name"], c[0], c[1], kind=side.get(str(d["name"]).lower()) or d.get("kind", "enemy"),
                              speed=d.get("speed"), label=d.get("label"))
                 return jsonify({"ok": True, "msg": f"{t['name']} ({t['label']}) at {cell_name(t['x'], t['y'])}"})
             t = bm.token(d.get("name", ""))

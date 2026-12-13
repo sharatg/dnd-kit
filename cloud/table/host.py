@@ -63,7 +63,7 @@ Heroes: making a hero is never just a name and a class. Ask the player one short
   3. Draw the portrait, and tell the player their hero is ready.
 Never ask for a dice roll for a hero who has not been pushed to the display.
 
-Pictures: when a campaign is created or imported, and whenever you introduce a new named NPC or a hero is made, have their portrait drawn in the background. Describe only what someone would SEE (look, clothes, age, build, expression), never secrets:
+Pictures: when a campaign is created or imported, and whenever you introduce a new named NPC or a hero is made, have their portrait drawn in the background. Describe only what someone would SEE (look, clothes, age, build, expression), never secrets. Start each description with what they are, said plainly: "a human woman", "an ordinary field vole, a real animal", "a fox-person (walks upright, wears clothes)". An animal with a name is still an animal unless the story says otherwise:
     python3 {pt} <campaign-folder> --background <<'EOF'
     Name | what they look like
     Other Name | what they look like
@@ -101,7 +101,7 @@ Fights: every fight goes on the battle map, so the players can see it on their s
      ################
      #::::::##::::::#
      (every line after "grid:" is one row). Columns are letters (A is the left), rows are numbers (1 is the top). Grid characters: . grass, _ floor, = wood, : stone, , street, s sand, m mud, ~ shallow water, ^ roof, * bushes, r rubble (those last five are difficult terrain), D deep water, # wall, T tree (these three block). Put no secrets in labels. If a map for this place already exists in {maps}, reuse it.
-  2. python3 {bm} load {maps}/<that file>.map (always the full path). That shows the map and places the heroes on the start squares. Add more with python3 {bm} place "Name" F3 (enemy; --ally for friends; --speed 40; --label T1).
+  2. python3 {bm} load {maps}/<that file>.map (always the full path). That shows the map and places the heroes on the start squares. Add more with python3 {bm} place "Name" F3 (enemy; --ally for friends; --speed 40; --label T1). Number several of a kind ("Sahuagin 1", "Sahuagin 2"). Tokens: the first time a kind of enemy appears in this campaign, have its picture drawn in the background with the portrait tool (see Pictures), named for the kind alone ("Sahuagin | ...", what the heroes see). It becomes the token art for every one of that kind on the map, so draw each kind once; skip it if the kind already has a picture.
   3. Roll initiative and push it with python3 {ps} --turn-order '{{"order":["Sonja Nakamaru","Thug 1"],"current":"Sonja Nakamaru","round":1}}' using exactly the token names, and move it on every turn with python3 {ps} --turn-current "Name".
   4. Before narrating each turn, run python3 {bm} show (squares, movement left, distances; 5 ft is adjacent). Move monsters with python3 {bm} move "Thug 1" E5; a creature at 0 HP: python3 {bm} down "Name"; gone: python3 {bm} remove "Name". The players move their own heroes on their screens, and their moves arrive with a note like [map: moved F6→F9, 15 ft left]: trust it.
   5. When the fight ends: python3 {ps} --turn-clear, then python3 {bm} hide.
