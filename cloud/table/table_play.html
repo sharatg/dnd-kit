@@ -36,7 +36,7 @@
   .abil span { display: flex; flex-direction: column; align-items: center; padding: 6px 0; border-radius: 10px; background: var(--panel2); }
   .abil small { font-size: 11px; color: var(--mute); letter-spacing: .04em; } .abil b { font-size: 17px; } .abil i { font-style: normal; font-size: 12px; color: var(--ink2); }
   .conds { display: flex; flex-wrap: wrap; gap: 6px; } .conds span { font-size: 13px; padding: 3px 9px; border-radius: 7px; background: var(--redbg); }
-  aside [role=tablist] { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; padding: 12px 14px; }
+  aside [role=tablist] { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 12px 10px; }
   aside [role=tab][hidden] { display: none; }
   .slots { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 4px 2px 2px; font-size: 14px; color: var(--ink2); }
   .slots b { letter-spacing: 2px; color: var(--gold2); font-weight: 700; }
@@ -54,7 +54,7 @@
   .spr small { display: block; font-weight: 400; color: var(--mute); font-size: 12px; }
   .spr .why { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; color: var(--ink2); font: 700 16px var(--sans); cursor: pointer; }
   #spk-count { font-size: 14px; color: var(--ink2); }
-  aside [role=tab] { height: 44px; border-radius: 10px; border: 0; background: transparent; font: 600 15px var(--sans); color: var(--ink2); cursor: pointer; }
+  aside [role=tab] { height: 44px; padding: 0 2px; min-width: 0; border-radius: 10px; border: 0; background: transparent; font: 600 15px var(--sans); color: var(--ink2); cursor: pointer; }
   aside [role=tab][aria-selected="true"] { background: var(--panel2); color: var(--gold2); font-weight: 700; }
   #pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; }
   .mv { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 52px; padding: 8px 14px; border-radius: 12px;
@@ -164,6 +164,7 @@
       <button type="button" role="tab" id="t-moves" aria-selected="true" aria-controls="pane">Moves</button>
       <button type="button" role="tab" id="t-bag" aria-selected="false" aria-controls="pane">Bag</button>
       <button type="button" role="tab" id="t-spells" aria-selected="false" aria-controls="pane" hidden>Spells</button>
+      <button type="button" role="tab" id="t-party" aria-selected="false" aria-controls="pane" hidden>Party</button>
       <button type="button" role="tab" id="t-quests" aria-selected="false" aria-controls="pane">Quests</button>
     </div>
     <div id="pane" role="tabpanel"></div>
@@ -273,6 +274,7 @@
   if (!seatHeroes.includes(sel)) sel = seatHeroes[0];
   const mine = (n) => seatHeroes.some(h => T.same(h, n));
   const player = (n) => (stats.players || []).find(p => T.same(p.name, n)) || { name: n };
+  const companions = () => (stats.players || []).filter(p => p.companion);
   function toast(t) { const d = $('toast'); d.textContent = t; d.hidden = false; clearTimeout(window._tt); window._tt = setTimeout(() => d.hidden = true, 2600); }
 
   // ── hero sidebar (always on screen) ─────────────────────────────────
@@ -318,9 +320,12 @@
   function renderPane() {
     $('t-spells').hidden = !(hasSheet(sel) && isCaster(player(sel)));
     if (tab === 'spells' && $('t-spells').hidden) tab = 'moves';
-    ['moves', 'bag', 'spells', 'quests'].forEach(t => $('t-' + t).setAttribute('aria-selected', t === tab));
+    $('t-party').hidden = !companions().length;
+    if (tab === 'party' && $('t-party').hidden) tab = 'moves';
+    ['moves', 'bag', 'spells', 'party', 'quests'].forEach(t => $('t-' + t).setAttribute('aria-selected', t === tab));
     const p = player(sel), sh = p.sheet || {};
     let h = '';
+    if (tab === 'party') { details = []; $('pane').innerHTML = partyPane(); return; }
     if (!hasSheet(sel)) { $('pane').innerHTML = '<div class="item" style="color:var(--mute)">' + (tab === 'quests' ? 'No quests yet.' : 'Your hero\'s moves and bag show up here once the DM makes your hero.') + '</div>'; return; }
     details = [];
     const entry = (cls, title, right, d) => { details.push(d); return '<button type="button" class="' + cls + '" data-i="' + (details.length - 1) + '"><span>' + T.esc(title) + '</span><span>' + T.esc(right) + '</span></button>'; };
@@ -341,8 +346,28 @@
     }
     $('pane').innerHTML = h;
   }
-  ['moves', 'bag', 'spells', 'quests'].forEach(t => $('t-' + t).onclick = () => { tab = t; renderPane(); });
+  ['moves', 'bag', 'spells', 'party', 'quests'].forEach(t => $('t-' + t).onclick = () => { tab = t; renderPane(); });
   $('pane').onclick = (e) => { if (e.target.closest('#spk-open')) { openPicker(); return; } const b = e.target.closest('[data-i]'); if (!b) return; openInfo(details[+b.dataset.i]); };
+
+  // ── companions: NPCs travelling with the party, with their own sheets ──
+  function partyPane() {
+    return companions().map(c => {
+      const sh = c.sheet || {}, h = T.hp(c), ab = c.ability_scores || {};
+      const abil = ['str', 'dex', 'con', 'int', 'wis', 'cha'].filter(k => ab[k]).map(k => k.toUpperCase() + ' ' + (ab[k].score ?? ab[k]) + (ab[k].mod ? ' (' + ab[k].mod + ')' : '')).join(' · ');
+      const slots = Object.entries(c.spell_slots || {}).map(([l, s]) => 'level ' + l + ': ' + Math.max(0, (s.max || 0) - (s.used || 0)) + '/' + (s.max || 0)).join(', ');
+      const sp = sh.spells || {}, spl = Object.entries(sp).filter(([, v]) => Array.isArray(v) && v.length).map(([k, v]) => (k === 'cantrips' ? 'Cantrips' : k.replace(/^level(\d)$/, 'Level $1')) + ': ' + v.map(x => typeof x === 'string' ? x : x.name).join(', ')).join('\n');
+      const lines = [
+        abil, (sh.skills && sh.skills.length ? 'Skills: ' + sh.skills.map(x => typeof x === 'string' ? x : x.name + (x.bonus ? ' ' + x.bonus : '')).join(', ') : ''),
+        ...(sh.attacks || []).map(a => a.name + ': ' + (a.bonus || '') + ' to hit, ' + [a.damage, a.type].filter(Boolean).join(' ')),
+        ...(sh.features || []).map(f => f.name + (f.text ? ': ' + f.text : '')), spl, sh.notes || ''].filter(Boolean);
+      const conds = (c.conditions || []).map(x => typeof x === 'string' ? x : x.name).join(', ');
+      details.push({ title: c.name, kind: 'Companion' + (c.class ? ' · ' + c.class + (c.level ? ' ' + c.level : '') : ''),
+        facts: [['HP', h.cur + ' / ' + h.max], ['Armor', c.ac], ['Speed', c.speed], ['Spell slots', slots], ['Conditions', conds]],
+        text: lines.join('\n'), say: 'I ask ' + c.name + ' to help' , use: 'Ask for help' });
+      return '<button type="button" class="mv" data-i="' + (details.length - 1) + '"><span>' + T.esc(c.name) + '<br><small style="color:var(--mute)">' + T.esc(c.class || 'Companion') + '</small></span>' +
+        '<span style="white-space:nowrap">' + h.cur + '/' + h.max + ' HP<br>AC ' + T.esc(c.ac || '?') + '</span></button>';
+    }).join('') || '<div class="item" style="color:var(--mute)">No companions travelling with you.</div>';
+  }
 
   // ── spells (SRD 5.1 rules) ──────────────────────────────────────────
   // How each class gets its spells: 'prepared' picks from the whole class list after a long rest,
@@ -546,7 +571,7 @@
   const claimPick = new Set(), claimLater = new Set();     // claimLater: shown, but "not mine"
   const asked = { names: '', at: 0 };
   function maybeClaim() {
-    const names = (stats.players || []).map(p => p.name);
+    const names = (stats.players || []).filter(p => !p.companion).map(p => p.name);
     if (!names.length || seatHeroes.some(hasSheet)) { $('claim').hidden = true; return; }
     if (T.token === 'invite') {                    // the table usually knows whose hero this is
       const k = names.join('|');
@@ -642,8 +667,15 @@
   const voiceOn = () => voicePref() !== 'off';
   let actx = null, vq = [], vbusy = false, vsrc = null;
   const said = new Set();
-  const actxGet = () => { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); return actx; };
-  const canPlay = () => voiceOn() && actx && actx.state === 'running';
+  const actxGet = () => {
+    if (!actx) {
+      // iPhone and iPad: play like a media app, so the silent switch doesn't mute the narrator.
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    return actx;
+  };
+  const canPlay = () => voiceOn() && ((actx && actx.state === 'running') || velOk);
   const padLeads = () => canPlay() && !syncing();
   function paintVoice() {
     const on = voiceOn(), b = $('voicebtn');
@@ -651,22 +683,51 @@
     b.innerHTML = on ? (actx && actx.state === 'running' ? '🔊<span class="vl"> Voice</span>' : '🔊<span class="vl"> Tap for sound</span>') : '🔇<span class="vl"> Voice</span>';
     b.setAttribute('aria-label', on ? 'Narrator voice on' : 'Narrator voice off');
   }
+  // Safari (above all on iPhone and iPad) plays a normal audio element like music: it isn't muted by
+  // the silent switch and keeps working once a tap has started it. Web Audio is the fallback.
+  const vel = new Audio(); vel.preload = 'auto'; vel.setAttribute('playsinline', '');
+  function wavUrl(buf) {
+    const h = new DataView(new ArrayBuffer(44)), s = (o, t) => { for (let i = 0; i < t.length; i++) h.setUint8(o + i, t.charCodeAt(i)); };
+    s(0, 'RIFF'); h.setUint32(4, 36 + buf.byteLength, true); s(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+    h.setUint32(24, 24000, true); h.setUint32(28, 48000, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); s(36, 'data'); h.setUint32(40, buf.byteLength, true);
+    return URL.createObjectURL(new Blob([h, buf], { type: 'audio/wav' }));
+  }
+  let velOk = false;
+  function unlockEl() {                     // must run inside the tap itself
+    try { const u = wavUrl(new ArrayBuffer(4800)); vel.src = u; const p = vel.play(); if (p) p.then(() => { velOk = true; }).catch(() => {}); } catch (_) {}
+  }
+  async function playEl(buf) {
+    const url = wavUrl(buf);
+    try {
+      vel.src = url; vel.volume = 1;
+      await vel.play();
+      velOk = true;
+      await new Promise(res => { vel.onended = vel.onerror = res; setTimeout(res, buf.byteLength / 48 + 1500); });
+      return true;
+    } catch (_) { return false; } finally { URL.revokeObjectURL(url); }
+  }
   async function unlockVoice() {
+    unlockEl();
     try { await actxGet().resume(); } catch (_) {}
     if ('speechSynthesis' in window) { try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (_) {} }
     paintVoice();
   }
   $('voicebtn').onclick = () => {
+    if (lockedAtTap) { lockedAtTap = false; unlockVoice(); return; }   // "Tap for sound" turns it on, never off
     const on = !voiceOn();
     try { localStorage.setItem(VKEY, on ? 'on' : 'off'); } catch (_) {}
     if (on) unlockVoice(); else stopVoice();
     paintVoice();
   };
   paintVoice();
-  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (voiceOn() && !(actx && actx.state === 'running')) unlockVoice(); }, { passive: true }));
+  let lockedAtTap = false;
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => {
+    lockedAtTap = voiceOn() && !(actx && actx.state === 'running');
+    if (lockedAtTap) unlockVoice();
+  }, { passive: true, capture: true }));
   function stopVoice() {
     for (const it of vq) if (it.lead) story.reveal(it.id, Infinity);
-    vq = []; try { vsrc && vsrc.stop(); } catch (_) {} vsrc = null;
+    vq = []; try { vsrc && vsrc.stop(); } catch (_) {} vsrc = null; try { vel.pause(); } catch (_) {}
     if ('speechSynthesis' in window) try { speechSynthesis.cancel(); } catch (_) {}
   }
   const clip = text => fetch('/tts', { method: 'POST', headers: T.headers(), body: JSON.stringify({ text, voice: '' }) })
@@ -689,7 +750,8 @@
         if (!canPlay()) { if (it.lead) story.reveal(it.id, it.i); continue; }
         if (!it.lead && (vq.some(o => !o.lead) || Date.now() - it.at > 4000)) continue;   // too late to be in step
         if (it.lead) story.reveal(it.id, it.i);
-        if (buf && buf.byteLength) await new Promise(res => {
+        if (buf && buf.byteLength && await playEl(buf)) { /* played as a normal audio element */ }
+        else if (buf && buf.byteLength) await new Promise(res => {
           const c = actxGet(), i16 = new Int16Array(buf), ab = c.createBuffer(1, i16.length, 24000), ch = ab.getChannelData(0);
           for (let j = 0; j < i16.length; j++) ch[j] = i16[j] / 32768;
           const src = c.createBufferSource(); src.buffer = ab; src.connect(c.destination); src.onended = res; vsrc = src; src.start();

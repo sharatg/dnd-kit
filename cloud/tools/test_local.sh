@@ -7,7 +7,8 @@ C="$H/.claude/dnd/campaigns"; mkdir -p "$C/testcamp/characters" "$C/testcamp/por
 echo '# Campaign: testcamp' > "$C/testcamp/state.md"; echo '# Campaign: secretcamp' > "$C/secretcamp/state.md"
 for n in Ash Bea; do printf '# %s\n' "$n" > "$C/testcamp/characters/$n.md"; done
 printf x > "$C/secretcamp/portraits/bob.png"; printf x > "$H/.claude/dnd/maps/secret.png"
-DND_EXTRA_PATH="$PWD/tests/fakebin:" tools/run_local.sh start | tail -1; sleep 5
+.venv/bin/python tests/fake_eleven.py 5199 "$H/fake_eleven.log" & FE=$!
+ELEVENLABS_URL=http://127.0.0.1:5199 DND_EXTRA_PATH="$PWD/tests/fakebin:" tools/run_local.sh start | tail -1; sleep 5
 timeout 500 .venv/bin/python tests/e2e.py "$H"; rc=$?
-tools/run_local.sh stop >/dev/null 2>&1
+tools/run_local.sh stop >/dev/null 2>&1; kill $FE 2>/dev/null
 exit $rc

@@ -149,8 +149,12 @@
         <button type="button" data-v="dm">The DM rolls everything</button></div></div>
       <div class="f"><span class="lbl">Who reads the story</span><div class="seg" data-key="voice_engine" id="f-engine">
         <button type="button" data-v="local">This computer<small>free, its own voices</small></button>
-        <button type="button" data-v="openai">OpenAI<small>gpt-realtime-2, works anywhere</small></button></div>
+        <button type="button" data-v="openai">OpenAI<small>gpt-realtime-2, works anywhere</small></button>
+        <button type="button" data-v="elevenlabs">ElevenLabs<small>your ElevenLabs voices</small></button></div>
         <span class="hint" id="enginehint"></span></div>
+      <div class="f" id="eleven-box" hidden><label for="f-ekey">ElevenLabs API key</label><div style="display:flex;gap:10px;align-items:center;max-width:620px"><input type="password" id="f-ekey" autocomplete="off" placeholder="sk_…"><button type="button" class="btn small" id="f-ekeysave">Save key</button></div>
+        <span class="hint" id="ekeystate">Make one at elevenlabs.io under Developers, API keys, with Text to Speech and Voices (read) allowed. Stored only on this computer.</span>
+        <label for="f-emodel" style="margin-top:10px">ElevenLabs model</label><select id="f-emodel" style="max-width:420px"></select></div>
       <div class="f"><span class="lbl">Talk button listens with</span><div class="seg" data-key="hear_engine">
         <button type="button" data-v="device">The iPad itself<small>free</small></button>
         <button type="button" data-v="openai">OpenAI<small>gpt-realtime-whisper</small></button></div>
@@ -476,26 +480,41 @@
     form.name = $('f-name').value.trim(); form.new_name = $('f-newname').value.trim(); form.new_idea = $('f-idea').value.trim(); form[voiceField()] = $('f-voice').value; form.image_model = $('f-imodel').value.trim(); if (/^\d+(\.\d+)?$/.test($('f-cap').value.trim())) form.spend_cap = +$('f-cap').value.trim(); if (/^\d+(\.\d+)?$/.test($('f-ccap').value.trim())) form.claude_cap = +$('f-ccap').value.trim(); form.image_style = $('f-style').value.trim();
     return Object.assign({}, form);
   }
-  const voiceField = () => form.voice_engine === 'openai' ? 'voice_openai' : 'voice';
+  const voiceField = () => form.voice_engine === 'openai' ? 'voice_openai' : form.voice_engine === 'elevenlabs' ? 'voice_eleven' : 'voice';
   function fillVoices() {
-    const list = (form.voice_engine === 'openai' ? G.voices_openai : G.voices_local) || [], vs = $('f-voice');
+    const eng = form.voice_engine;
+    const list = (eng === 'openai' ? G.voices_openai : eng === 'elevenlabs' ? G.voices_eleven : G.voices_local) || [], vs = $('f-voice');
     vs.innerHTML = ''; list.forEach(v => vs.add(new Option(v, v)));
-    const want = form[voiceField()] || (form.voice_engine === 'openai' ? 'Cedar' : '');
+    const want = form[voiceField()] || (eng === 'openai' ? 'Cedar' : eng === 'elevenlabs' ? (G.voice_eleven || '') : '');
     vs.value = list.includes(want) ? want : (list.includes(G.narrator_voice) ? G.narrator_voice : list[0] || '');
-    $('enginehint').textContent = form.voice_engine === 'openai'
+    $('eleven-box').hidden = eng !== 'elevenlabs';
+    const em = $('f-emodel'); if (!em.options.length) (G.eleven_models || []).forEach(([v, l]) => em.add(new Option(l, v)));
+    em.value = form.eleven_model || 'eleven_flash_v2_5';
+    $('ekeystate').textContent = G.eleven_key ? 'Key saved (' + G.eleven_key.replace('set, ', '') + '), ' + (G.voices_eleven || []).length + ' voices. Type a new one to replace it, or save an empty box to remove it.'
+      : 'Make one at elevenlabs.io under Developers, API keys, with Text to Speech and Voices (read) allowed. Stored only on this computer.';
+    $('enginehint').textContent = eng === 'openai'
       ? (G.openai_key ? 'About 9 cents per minute of speech.' : 'Save an OpenAI API key under Pictures first.')
+      : eng === 'elevenlabs'
+      ? (!G.eleven_key ? 'Save your ElevenLabs API key below.' : (form.eleven_model || '').includes('flash') ? 'About 5 cents per 1,000 characters (a long session reads about 60,000).' : 'About 10 cents per 1,000 characters (a long session reads about 60,000).')
       : (G.has_local ? '' : 'No voice server is set up on this computer. Choose OpenAI, or the TV uses its own built-in voice.');
   }
+  $('f-emodel').onchange = () => { form.eleven_model = $('f-emodel').value; fillVoices(); };
+  $('f-ekeysave').onclick = async () => {
+    const j = await T.post('/game/apikey', { elevenlabs_api_key: $('f-ekey').value.trim() });
+    if (!j.ok) { toast(j.error || 'Could not save the key'); return; }
+    $('f-ekey').value = ''; G.eleven_key = j.eleven_key; G.voices_eleven = j.voices_eleven || []; if (j.voice_eleven) G.voice_eleven = j.voice_eleven;
+    fillVoices(); if (j.warning) toast(j.warning);
+  };
   function paintSpend() {
     const c = G.claude_spend; if (c) document.querySelectorAll('[data-cspend]').forEach(e => { e.textContent = 'Claude, estimated: this game $' + c.game.usd.toFixed(2) + ' (' + c.game.turns + ' turns), this month $' + c.month.usd.toFixed(2) + '. 0 means no limit.'; });
     const s = G.spend; if (!s) return;
     const m = v => '$' + (v || 0).toFixed(2), odd = s.month.unpriced ? ', plus ' + s.month.unpriced + ' call(s) with unknown prices' : '';
-    document.querySelectorAll('[data-spend]').forEach(e => { e.textContent = 'OpenAI, estimated: this game ' + m(s.game.usd) + ' (pictures ' + m(s.game.pictures) + ', voice ' + m(s.game.voice) + ') · this month ' + m(s.month.usd) + ', ' + s.month.n_pictures + ' picture(s)' + odd; });
+    document.querySelectorAll('[data-spend]').forEach(e => { e.textContent = 'Pictures and voice (OpenAI, ElevenLabs), estimated: this game ' + m(s.game.usd) + ' (pictures ' + m(s.game.pictures) + ', voice ' + m(s.game.voice) + ') · this month ' + m(s.month.usd) + ', ' + s.month.n_pictures + ' picture(s)' + odd; });
   }
   function fill(g) {
     G = g; paintSpend();
     form = { name: g.name, campaign: g.campaign, campaign_mode: g.campaign_mode || 'continue', new_name: g.new_name, new_idea: g.new_idea, tone: g.tone, rating: g.rating, difficulty: g.difficulty, permissiveness: g.permissiveness,
-      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', dm_memory: g.dm_memory || 'fresh', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', hear_engine: g.hear_engine || 'device', libraries: g.libraries || [] };
+      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', dm_memory: g.dm_memory || 'fresh', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', voice_eleven: g.voice_eleven || '', eleven_model: g.eleven_model || 'eleven_flash_v2_5', hear_engine: g.hear_engine || 'device', libraries: g.libraries || [] };
     showModule(g.module); paintLibs();
     $('f-name').value = g.name || ''; $('f-newname').value = g.new_name || ''; $('f-idea').value = g.new_idea || '';
     if (!(g.campaigns || []).length) form.campaign_mode = 'new';

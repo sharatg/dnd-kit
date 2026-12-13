@@ -155,21 +155,31 @@ try:
 except Exception as _e:
     _oai = None
     print("  (OpenAI voice unavailable:", _e, ")")
+try:
+    import eleven_voice as _el
+except Exception as _e:
+    _el = None
+    print("  (ElevenLabs voice unavailable:", _e, ")")
 
 
 def _load_engine() -> dict:
     try:
         d = json.loads(_ENGINE_FILE.read_text(encoding="utf-8"))
-        return {{"engine": d.get("engine", "local"), "openai_voice": d.get("openai_voice", "")}}
+        return {{"engine": d.get("engine", "local"), "openai_voice": d.get("openai_voice", ""),
+                "eleven_voice": d.get("eleven_voice", ""), "eleven_model": d.get("eleven_model", "")}}
     except Exception:
-        return {{"engine": os.environ.get("DND_VOICE_ENGINE", "local"), "openai_voice": ""}}
+        return {{"engine": os.environ.get("DND_VOICE_ENGINE", "local"), "openai_voice": "", "eleven_voice": "", "eleven_model": ""}}
 
 
 _ENGINE = _load_engine()
 
 
 def engine() -> str:
-    return "openai" if (_oai is not None and _ENGINE["engine"] == "openai") else "local"
+    if _ENGINE["engine"] == "openai" and _oai is not None:
+        return "openai"
+    if _ENGINE["engine"] == "elevenlabs" and _el is not None:
+        return "elevenlabs"
+    return "local"
 
 
 def has_local() -> bool:
@@ -177,12 +187,16 @@ def has_local() -> bool:
     return _MODS.get("backend", "").lower() == "xtts" or _local_key_source() != "unset"
 
 
-def set_engine(name: str, openai_voice: str = "") -> None:
+def set_engine(name: str, openai_voice: str = "", eleven_voice: str = "", eleven_model: str = "") -> None:
     global _LOCAL_VOICES, _LOCAL_DEFAULT
-    if name in ("local", "openai"):
+    if name in ("local", "openai", "elevenlabs"):
         _ENGINE["engine"] = name
     if _oai is not None and openai_voice in _oai.VOICES:
         _ENGINE["openai_voice"] = openai_voice
+    if _el is not None and eleven_voice:
+        _ENGINE["eleven_voice"] = eleven_voice
+    if _el is not None and eleven_model in _el.MODELS:
+        _ENGINE["eleven_model"] = eleven_model
     if name == "local" and "_xtts_voices" in globals():
         v, d = _xtts_voices()                       # the server may have started since we did
         if len(v) > 1 or v != _LOCAL_VOICES:
@@ -197,18 +211,25 @@ def set_engine(name: str, openai_voice: str = "") -> None:
 
 
 def voices_now() -> frozenset:
-    return frozenset(_oai.VOICES) if engine() == "openai" else _LOCAL_VOICES
+    if engine() == "openai":
+        return frozenset(_oai.VOICES)
+    if engine() == "elevenlabs":
+        return frozenset(_el.voices())
+    return _LOCAL_VOICES
 
 
 def default_now() -> str:
     if engine() == "openai":
         return _ENGINE["openai_voice"] or _oai.DEFAULT_VOICE
+    if engine() == "elevenlabs":
+        v = _ENGINE["eleven_voice"]
+        return v if v in _el.voices() else _el.default_voice()
     return _LOCAL_DEFAULT
 
 
 class _LiveVoices:
     def __contains__(self, v): return v in voices_now()
-    def __iter__(self): return iter(voices_now())
+    def __iter__(self): return iter(sorted(voices_now()))
     def __len__(self): return len(voices_now())
 
 
@@ -224,23 +245,28 @@ def __getattr__(name):
 def key_source() -> str:                          # noqa: F811
     if engine() == "openai":
         return "openai" if _oai.api_key() else "unset"
+    if engine() == "elevenlabs":
+        return "elevenlabs" if _el.api_key() else "unset"
     return _local_key_source()
 
 
 def synthesize_strict(text: str, voice: str = "", timeout: float = DEFAULT_TIMEOUT, use_cache: bool = True) -> bytes:  # noqa: F811
     voice = voice if voice in voices_now() else default_now()
-    if engine() != "openai":
+    eng = engine()
+    if eng == "local":
         return _local_strict(text, voice, timeout, use_cache)
     text = (text or "").strip()[:MAX_TEXT_CHARS]
     if not text:
         raise TtsError("empty text")
-    k = cache_key(voice, text, model=_oai.VOICE_MODEL)
+    mod = _oai if eng == "openai" else _el
+    model = _oai.VOICE_MODEL if eng == "openai" else (_ENGINE["eleven_model"] or _el.DEFAULT_MODEL)
+    k = cache_key(voice, text, model=model)
     hit = cache_get(k) if use_cache else None
     if hit is not None:
         return hit
     try:
-        pcm = _oai.speak(text, voice)
-    except _oai.VoiceError as e:
+        pcm = _oai.speak(text, voice) if eng == "openai" else _el.speak(text, voice, model, timeout=max(timeout, 60))
+    except mod.VoiceError as e:
         err = TtsError(str(e))
         err.status = e.status
         raise err from e
@@ -1452,6 +1478,7 @@ EXTRA_FILES = {               # kit file -> display-dir path (copied on every ap
     "table/host.py": "host.py",
     "table/portrait.py": "portrait.py",
     "table/openai_voice.py": "openai_voice.py",
+    "table/eleven_voice.py": "eleven_voice.py",
 }
 
 # ── Patch: new table front end (/, /console, /tv, /play; old page moves to /classic) ──

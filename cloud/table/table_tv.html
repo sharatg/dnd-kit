@@ -41,6 +41,13 @@
   .pc .x { font-size: .85em; color: var(--ink2); line-height: 1.4; }
   .pc .seat { font-size: .75em; color: var(--faint); }
   .pc .cond { display: flex; flex-wrap: wrap; gap: 4px; }
+  .comps { gap: 10px; padding: 12px 16px; }
+  .comp { display: flex; align-items: center; gap: 10px; }
+  .comp.turn .cn { color: var(--green); } .comp.down { opacity: .6; }
+  .comp .av { width: 36px; height: 36px; border-radius: 18px; background: #1E3340; color: var(--blue); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; flex-shrink: 0; overflow: hidden; position: relative; }
+  .comp .col { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+  .comp .cn { font-weight: 700; font-size: .95em; } .comp .ct { font-size: .78em; color: var(--ink2); }
+  .comp .hp { height: 6px; }
   .pc .cond span { font-size: .75em; padding: 2px 8px; border-radius: 6px; background: var(--redbg); color: var(--ink2); }
   #goal { margin-top: auto; padding: 16px; display: flex; flex-direction: column; gap: 6px; }
   #goal .k { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
@@ -311,11 +318,13 @@
   setInterval(() => story.releaseStale(25000), 3000);     // voice stuck: never hide the story for long
 
   // ── party, turn order, scene ────────────────────────────────────────
-  function heroNames() { return (stats.players || []).map(p => p.name); }
+  const isComp = (p) => !!(p && p.companion);
+  function heroNames() { return (stats.players || []).filter(p => !isComp(p)).map(p => p.name); }
+  function allyNames() { return (stats.players || []).map(p => p.name); }    // heroes and their companions
   function renderParty() {
     const to = stats.turn_order || {};
     const seated = (game.seated || []).map(s => s.toLowerCase());
-    $('pcs').innerHTML = (stats.players || []).map(p => {
+    $('pcs').innerHTML = (stats.players || []).filter(p => !isComp(p)).map(p => {
       if (p.pending) return '<div class="box pc"><span class="n"><span class="av">' + T.esc(T.initials(p.name)) + T.pic(p.name) + '</span>' + T.esc(p.name) + '</span>' +
         '<span class="x">Stats load when the story begins</span><span class="seat">' + ((game.seated || []).some(s => T.same(s, p.name)) ? 'On an iPad' : 'No iPad yet') + '</span></div>';
       const h = T.hp(p);
@@ -336,9 +345,21 @@
         (extra.length ? '<span class="x">' + T.esc(extra.join(' · ')) + '</span>' : '') +
         (conds ? '<div class="cond">' + conds + '</div>' : '') +
         '<span class="seat">' + (onPad ? 'On an iPad' : 'No iPad yet') + '</span></div>';
-    }).join('');
+    }).join('') + companionsBox(to);
     const q = (stats.quests || []).find(x => x.status === 'active');
     $('goal').hidden = !q; if (q) $('goaltext').textContent = q.name;
+  }
+  function companionsBox(to) {
+    const cs = (stats.players || []).filter(isComp);
+    if (!cs.length) return '';
+    return '<div class="box pc comps"><span class="c">Companions</span>' + cs.map(p => {
+      const h = T.hp(p), turn = to.current && T.same(to.current, p.name);
+      const slots = Object.values(p.spell_slots || {}).reduce((a, s) => a + Math.max(0, (s.max || 0) - (s.used || 0)), 0);
+      const conds = (p.conditions || []).map(c => typeof c === 'string' ? c : c.name).join(', ');
+      return '<div class="comp' + (turn ? ' turn' : '') + (h.cur <= 0 ? ' down' : '') + '"><span class="av">' + T.esc(T.initials(p.name)) + T.pic(p.name) + '</span>' +
+        '<span class="col"><span class="cn">' + T.esc(p.name) + (turn ? ' · turn' : '') + '</span><span class="hp ' + h.cls + '"><i style="width:' + h.pct + '%"></i></span>' +
+        '<span class="ct">' + h.cur + '/' + h.max + ' HP · Armor ' + T.esc(p.ac || '?') + (Object.keys(p.spell_slots || {}).length ? ' · Spells ' + slots : '') + (conds ? ' · ' + T.esc(conds) : '') + '</span></span></div>';
+    }).join('') + '</div>';
   }
   function renderOrder() {
     const to = stats.turn_order;
@@ -349,7 +370,7 @@
       return;
     }
     $('round').hidden = !to.round; $('round').textContent = 'Round ' + (to.round || '');
-    const heroes = heroNames().map(n => n.toLowerCase());
+    const heroes = allyNames().map(n => n.toLowerCase());
     box.innerHTML = to.order.map(n => {
       const now = T.same(n, to.current);
       const foe = !heroes.includes(String(n).toLowerCase());

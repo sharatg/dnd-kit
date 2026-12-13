@@ -45,8 +45,10 @@ DEFAULTS = {
     "permissiveness": "generous",   # strict | balanced | generous
     "dice": "players",              # players (kids tap to roll) | dm (DM rolls everything)
     "voice": "",
-    "voice_engine": "",             # local (this computer) | openai (gpt-realtime-2); "" = whatever is set up
+    "voice_engine": "",             # local (this computer) | openai (gpt-realtime-2) | elevenlabs; "" = whatever is set up
     "voice_openai": "",             # narrator voice when OpenAI speaks
+    "voice_eleven": "",             # narrator voice when ElevenLabs speaks (a voice name from the account)
+    "eleven_model": "eleven_flash_v2_5",
     "hear_engine": "device",        # device (the iPad listens) | openai (gpt-realtime-whisper)
     "turn_seconds": 0,              # 0 = no timer
     "narrate_tv": True,
@@ -75,7 +77,7 @@ DEFAULTS = {
     "started_at": 0,
 }
 EDITABLE = ("name", "campaign", "campaign_mode", "new_name", "new_idea", "players", "tone", "rating", "difficulty", "permissiveness",
-            "dice", "voice", "voice_engine", "voice_openai", "hear_engine", "turn_seconds", "narrate_tv", "sfx", "heroes",
+            "dice", "voice", "voice_engine", "voice_openai", "voice_eleven", "eleven_model", "hear_engine", "turn_seconds", "narrate_tv", "sfx", "heroes",
             "image_model", "portraits", "image_style", "auto_host", "dm_effort", "scene_pics", "image_quality", "spend_cap", "claude_cap", "dm_memory", "libraries")
 CHOICES = {
     "tone": {"cozy", "adventurous", "spooky", "silly"},
@@ -88,7 +90,7 @@ CHOICES = {
     "scene_pics": {"off", "key", "often"},
     "image_quality": {"low", "medium", "high"},
     "dm_memory": {"fresh", "continue"},
-    "voice_engine": {"local", "openai"},
+    "voice_engine": {"local", "openai", "elevenlabs"},
     "hear_engine": {"device", "openai"},
 }
 
@@ -129,6 +131,11 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     except Exception as _e:
         oai = None
         print("  (OpenAI voice disabled:", _e, ")")
+    try:
+        import eleven_voice as el
+    except Exception as _e:
+        el = None
+        print("  (ElevenLabs voice disabled:", _e, ")")
     host = None
     try:
         import host as _host_mod
@@ -234,12 +241,15 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         return tts.engine() if tts is not None and hasattr(tts, "engine") else "local"
 
     def voice_now() -> str:
-        return tts.default_now() if engine() == "openai" else game["voice"]
+        return tts.default_now() if engine() in ("openai", "elevenlabs") else game["voice"]
 
     def apply_engine() -> None:
         """Point the narrator at the chosen engine; a local voice is saved with its campaign."""
         if tts is not None and hasattr(tts, "set_engine"):
-            tts.set_engine(game["voice_engine"] or tts.engine(), game["voice_openai"])
+            try:
+                tts.set_engine(game["voice_engine"] or tts.engine(), game["voice_openai"], game["voice_eleven"], game["eleven_model"])
+            except TypeError:                     # an older engine switch without ElevenLabs
+                tts.set_engine(game["voice_engine"] or tts.engine(), game["voice_openai"])
         if game["voice"] and engine() == "local":
             write_voice(game["voice"])
 
@@ -757,6 +767,13 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 out["voice_local"] = game["voice"]
                 out["voice_openai"] = game["voice_openai"] or (oai.DEFAULT_VOICE if oai else "")
                 out["voices_openai"] = list(oai.VOICES) if oai else []
+                ev = sorted(el.voices()) if el and el.api_key() else []
+                out["voices_eleven"] = ev
+                out["voice_eleven"] = game["voice_eleven"] if game["voice_eleven"] in ev else (el.default_voice() if ev else "")
+                out["eleven_models"] = [[k, v[0]] for k, v in el.MODELS.items()] if el else []
+                out["eleven_model"] = game["eleven_model"]
+                ek = el.api_key() if el else ""
+                out["eleven_key"] = ("set, ends in " + ek[-4:]) if ek else ""
                 out["voices_local"] = sorted(tts._LOCAL_VOICES) if tts is not None and hasattr(tts, "_LOCAL_VOICES") else voices()
                 out["has_local"] = bool(tts is not None and hasattr(tts, "has_local") and tts.has_local())
                 out["hear_engine"] = game["hear_engine"]
@@ -796,7 +813,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             out["tv_online"] = any(d["online"] and d["seat"] == "tv" for d in device_list())
             out["tv_voice"] = any(d["online"] and d["seat"] == "tv" and d["voice"] for d in device_list())
         stats = get_stats() or {}
-        out["party"] = [p.get("name") for p in stats.get("players", []) if p.get("name")]
+        out["party"] = [p.get("name") for p in stats.get("players", []) if p.get("name") and not p.get("companion")]
         return jsonify(out)
 
     def bad(msg, code=400):
@@ -843,10 +860,18 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             elif k == "voice":
                 if engine() == "openai" and oai and v in oai.VOICES:
                     game["voice_openai"] = v           # the TV's own voice menu
+                elif engine() == "elevenlabs" and el and v in el.voices():
+                    game["voice_eleven"] = v
                 elif not v or v in voices() or v in getattr(tts, "_LOCAL_VOICES", ()):
                     game[k] = v or ""
             elif k == "voice_openai":
                 if oai and v in oai.VOICES:
+                    game[k] = v
+            elif k == "voice_eleven":
+                if el and (v in el.voices() or not el.api_key()):
+                    game[k] = el.clean_name(v)
+            elif k == "eleven_model":
+                if el and v in el.MODELS:
                     game[k] = v
             elif k == "image_model":
                 v = "".join(c for c in str(v) if c.isalnum() or c in "-._")[:60]
@@ -957,7 +982,26 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         The key never goes back to a browser; only its last 4 characters."""
         if not token_ok():
             return bad("forbidden", 403)
-        key = str(body().get("openai_api_key", "")).strip()
+        b = body()
+        if "elevenlabs_api_key" in b:
+            ek = str(b.get("elevenlabs_api_key") or "").strip()
+            if ek and (len(ek) < 20 or len(ek) > 300 or any(c.isspace() for c in ek)):
+                return bad("That doesn't look like an ElevenLabs key.")
+            with lock:
+                d = read_secrets()
+                if ek:
+                    d["elevenlabs_api_key"] = ek
+                else:
+                    d.pop("elevenlabs_api_key", None)
+                write_secrets(d)
+            vs = sorted(el.voices(refresh=True)) if el and ek else []
+            if ek and not vs:
+                return jsonify({"ok": True, "eleven_key": "set, ends in " + ek[-4:], "voices_eleven": [],
+                                "warning": "Saved, but ElevenLabs gave no voices for it: check the key and its permissions (Text to Speech, Voices: read)."})
+            push()
+            return jsonify({"ok": True, "eleven_key": ("set, ends in " + ek[-4:]) if ek else "", "voices_eleven": vs,
+                            "voice_eleven": game["voice_eleven"] if game["voice_eleven"] in vs else (el.default_voice() if vs else "")})
+        key = str(b.get("openai_api_key", "")).strip()
         if key and (len(key) < 20 or len(key) > 300 or any(c.isspace() for c in key)):
             return bad("That doesn't look like an OpenAI key (they start with sk-).")
         with lock:
@@ -1192,6 +1236,8 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                     "setting the scene: where the heroes are right now, what they see, hear and smell, and why they are here, "
                     "ending on something for them to do.")
         else:
+            msg += (" Before that, quietly: every NPC who travels with the party needs a companion sheet in companions/ (see "
+                    "Companions in your rules). Write any that are missing, then push every active companion to the screens.")
             msg += (" Open the session with an introduction before play resumes: a short \"the story so far\" (the world and "
                     "the trouble in a sentence or two, then what the heroes have done and learned), then set the scene: where "
                     "the heroes are right now, who is with them, and what they were about to do, with a scene picture, ending "
@@ -1336,7 +1382,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             name = game["name"]
         if not heroes and game["campaign_mode"] != "new":
             stats = get_stats() or {}
-            heroes = [p.get("name") for p in stats.get("players", []) if p.get("name")]
+            heroes = [p.get("name") for p in stats.get("players", []) if p.get("name") and not p.get("companion")]
         return jsonify({"ok": True, "token": player_token, "heroes": heroes, "name": name, "gen": game.get("gen", 1),
                         "new_campaign": game["campaign_mode"] == "new"})
 
@@ -1354,14 +1400,14 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         return out
 
     def shown() -> list:
-        return [p.get("name") for p in (get_stats() or {}).get("players", []) if p.get("name")]
+        return [p.get("name") for p in (get_stats() or {}).get("players", []) if p.get("name") and not p.get("companion")]    # heroes, not companions
 
     def fill_scores() -> None:
         """Heroes on screen without ability scores: copy them from the saved sheet (STR 10, DEX 15 ...)."""
         d = camp_root / (game.get("campaign") or "-") / "characters"
         for p in (get_stats() or {}).get("players", []):
             name = p.get("name") or ""
-            if not name or p.get("ability_scores") or not (d / (name + ".md")).is_file():
+            if not name or p.get("companion") or p.get("ability_scores") or not (d / (name + ".md")).is_file():
                 continue
             try:
                 text = (d / (name + ".md")).read_text(encoding="utf-8")[:20000]
