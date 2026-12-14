@@ -106,14 +106,16 @@ KIND = ("Draw every creature as exactly the kind of being the description says. 
 
 
 def scene_prompt(caption: str, desc: str, s: dict) -> str:
-    return (f"Illustration of a moment from a tabletop adventure, titled \"{caption}\": {desc.strip()}. "
-            f"Style: {s['style']}. Wide cinematic composition, expressive characters. "
+    return (f"Art style, above all else: {s['style']}. "
+            f"Illustration of a moment from a tabletop adventure, titled \"{caption}\": {desc.strip()}. "
+            f"Wide composition, expressive characters. "
             f"No text, letters, captions or watermarks. {KIND}No nudity: people are clothed. {RATING.get(s['rating'], RATING['kids'])}")
 
 
 def prompt_for(name: str, desc: str, s: dict) -> str:
-    return (f"Character portrait of {name}: {desc.strip()}. "
-            f"Style: {s['style']}. Head and shoulders (for an animal, its head and upper body), one character, centered, plain softly lit background. "
+    return (f"Art style, above all else: {s['style']}. "
+            f"Character portrait of {name}: {desc.strip()}. "
+            f"Head and shoulders (for an animal, its head and upper body), one character, centered, plain softly lit background. "
             f"No text, letters, captions or watermarks. {KIND}No nudity: people are clothed. {RATING.get(s['rating'], RATING['kids'])}")
 
 
