@@ -180,6 +180,28 @@ n2 = len(open(H + "/fake_prompts.log").readlines())
 open(RT + ".input_queue", "a").write("[Ash]: flood one\n[Ash]: flood two\n[Bea]: I keep watch\n[Ash]: flood three\n"); time.sleep(5)
 fp = [json.loads(x)["p"] for x in open(H + "/fake_prompts.log")][n2:]
 ok("one move per hero per turn: the latest wins", len(fp) == 1 and "flood three" in fp[0] and "flood one" not in fp[0] and "flood two" not in fp[0] and "[Bea]: I keep watch" in fp[0], fp)
+# line of sight (a per-game trial setting): players get only foes the party can see; the DM sees all
+T("POST", "/game/save", {"map_vision": "party", "map_style": "painted"})
+D5("POST", "/map/dm", {"op": "load", "map": {"name": "lostest", "grid": ["..........", ".####.....", ".#..#.....", ".####.....", "..........", ".........."], "party_start": ["B5", "C5"]}})
+D5("POST", "/map/dm", {"op": "place", "name": "Ash", "cell": "B5", "kind": "pc"}); D5("POST", "/map/dm", {"op": "place", "name": "Hidden Ghoul", "cell": "C3"}); D5("POST", "/map/dm", {"op": "place", "name": "Open Bandit", "cell": "H5"}); D5("POST", "/map/dm", {"op": "show"}); time.sleep(.5)
+_dm = J(D5("GET", "/map/state")); _pl = J(G(a, "GET", "/map/state"))
+ok("line of sight: the DM sees the foe behind walls", any(t["name"] == "Hidden Ghoul" for t in _dm["tokens"]), _dm.get("tokens"))
+ok("line of sight: players don't get the foe behind walls", not any(t["name"] == "Hidden Ghoul" for t in _pl["tokens"]) and any(t["name"] == "Open Bandit" for t in _pl["tokens"])
+   and "Ghoul" not in json.dumps(_pl.get("log")) and len(_pl.get("vision", "")) == 60, _pl)
+_f = []; threading.Thread(target=feed, args=(a, "/map/stream", 4, _f), daemon=True).start(); time.sleep(2.5)
+ok("line of sight: the live map feed hides it too", any(k == "ev" for k, _ in _f) and all("Hidden Ghoul" not in json.dumps(v) for k, v in _f if k == "ev"), _f[:2])
+ok("painted map: three.js and the painter load, nothing else", G(a, "GET", "/map/three/three.module.js")[0] == 200 and G(a, "GET", "/map/three/painted.js")[0] == 200
+   and G(a, "GET", "/map/three/../table.py")[0] in (403, 404) and G(a, "GET", "/map/three/x.js")[0] == 404)
+# doors: a shut door hides the room; a hero can step into it (which opens it) but not walk through; the DM can shut it
+D5("POST", "/map/dm", {"op": "load", "map": {"name": "doortest", "grid": ["..........", ".####.....", ".#..#.....", ".#+##.....", "..........", ".........."]}})
+D5("POST", "/map/dm", {"op": "place", "name": "Ash", "cell": "C6", "kind": "pc"}); D5("POST", "/map/dm", {"op": "place", "name": "Door Ghoul", "cell": "D3"}); time.sleep(.3)
+_hid = lambda: not any(t["name"] == "Door Ghoul" for t in J(G(a, "GET", "/map/state"))["tokens"])
+_h0 = _hid(); _thru = J(D5("POST", "/map/dm", {"op": "move", "name": "Ash", "cell": "C3"})); _in = J(D5("POST", "/map/dm", {"op": "move", "name": "Ash", "cell": "C4"})); time.sleep(.3)
+ok("doors: shut hides the room; no walking through; stepping in opens it", _h0 and not _thru.get("ok") and _in.get("ok") and "opens the door" in _in.get("msg", "") and not _hid(), (_h0, _thru, _in))
+D5("POST", "/map/dm", {"op": "move", "name": "Ash", "cell": "C5"}); _sh = J(D5("POST", "/map/dm", {"op": "door", "cell": "C4", "open": False})); time.sleep(.3)
+ok("doors: the DM can shut one, and the room is hidden again", _sh.get("ok") and _hid() and J(D5("POST", "/map/dm", {"op": "door", "cell": "A1", "open": True})).get("ok") is not True, _sh)
+T("POST", "/game/save", {"map_vision": "off", "map_style": "classic"}); D5("POST", "/map/dm", {"op": "clear"})
+ok("line of sight off: everything shows again", "vision" not in J(G(a, "GET", "/map/state")))
 ok("the DM pass still opens nothing else", all(D5(m, p, {} if m == "POST" else None)[0] == 403 for m, p in [("POST", "/game/start"), ("GET", "/invites"), ("POST", "/game/apikey"), ("POST", "/device/approve"), ("GET", "/game?admin=1")]))
 T("POST", "/game/save", {"claude_cap": .5}); k = len(open(H + "/fake_prompts.log").readlines())
 import base64

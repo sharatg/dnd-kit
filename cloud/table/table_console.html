@@ -181,6 +181,9 @@
         <button type="button" data-v="Japanese ukiyo-e woodblock print, bold outlines, flat color, washi paper texture, Edo period details">Woodblock<small>ukiyo-e</small></button>
         <button type="button" data-v="Anime key art, clean cel shading, vivid colors, dramatic lighting, expressive eyes">Anime<small>cel-shaded</small></button>
         <button type="button" data-v="Painterly fantasy portrait, oil paint brushwork, rich color, rim lighting, detailed costume">Painterly<small>classic fantasy</small></button>
+        <button type="button" data-v="Tarot card in the classic Rider-Waite style: hand-drawn figure, bold but imperfect black ink linework with wobble and variation, flat colors with no shading, subtle tarot symbols around the figure (sun, moon, stars, a simple card border), aged paper texture and printed feel">Tarot card<small>ink and flat color</small></button>
+        <button type="button" data-v="Shin-hanga woodblock print in the manner of Ohara Koson: delicate keyblock outlines, soft bokashi color gradations, muted natural palette, birds and flowers, gentle light and atmosphere, quiet elegant composition, visible wood grain and handmade washi paper texture">Shin-hanga<small>Ohara Koson</small></button>
+        <button type="button" data-v="Japanese sosaku-hanga creative print: self-carved woodblock with bold, simplified shapes, visible gouge marks and rough carved edges, flat overlapping blocks of color, slightly uneven hand-printed ink, modernist composition, coarse handmade paper texture">Sosaku-hanga<small>carved, bold</small></button>
         <button type="button" data-v="custom">Custom<small>write your own</small></button></div></div>
       <div class="f" id="stylerow"><span class="lbl"><button type="button" class="btn small" id="f-adv" aria-expanded="false">Advanced</button></span><span class="hint" style="grid-column:2;margin:0">See or edit the exact style words sent with every picture.</span></div>
       <div class="f" id="styleedit" hidden><label for="f-style">Style words</label><textarea id="f-style" rows="3" maxlength="500" style="width:100%;max-width:620px;border-radius:10px;border:1px solid var(--line2);background:var(--bg);color:var(--ink);font:500 15px var(--sans);padding:10px 12px;resize:vertical"></textarea>
@@ -203,6 +206,14 @@
         <button type="button" data-v="key">Key moments<small>openings, fights, arrivals, big wins</small></button>
         <button type="button" data-v="often">Often<small>more memorable moments too</small></button></div>
         <span class="hint">Wide pictures that appear on the TV. At most one every 3 minutes; pictures you ask for always come through.</span></div>
+      <div class="f"><span class="lbl">Battle map look</span><div class="seg" data-key="map_style">
+        <button type="button" data-v="classic">Classic<small>flat colours, works everywhere</small></button>
+        <button type="button" data-v="painted">Painted (trial)<small>textures, water and light</small></button></div>
+        <span class="hint">Only changes how the map is drawn. Moving, measuring and the rules stay the same. A screen that can't draw Painted shows Classic.</span></div>
+      <div class="f"><span class="lbl">Line of sight on the battle map</span><div class="seg" data-key="map_vision">
+        <button type="button" data-v="off">Off<small>everyone sees every token</small></button>
+        <button type="button" data-v="party">Party sight (trial)<small>foes behind walls stay hidden</small></button></div>
+        <span class="hint">Players and the TV see only what the heroes can see: walls, trees and buildings block it, and at night only lit squares show. The DM still sees everything.</span></div>
       <div class="f"><span class="lbl">Draw NPC portraits ahead of time</span><button type="button" class="switch" role="switch" id="f-portraits" aria-checked="true" aria-label="Draw NPC portraits ahead of time"></button></div>
     </section>
   </main>
@@ -514,7 +525,7 @@
   function fill(g) {
     G = g; paintSpend();
     form = { name: g.name, campaign: g.campaign, campaign_mode: g.campaign_mode || 'continue', new_name: g.new_name, new_idea: g.new_idea, tone: g.tone, rating: g.rating, difficulty: g.difficulty, permissiveness: g.permissiveness,
-      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', dm_memory: g.dm_memory || 'fresh', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', voice_eleven: g.voice_eleven || '', eleven_model: g.eleven_model || 'eleven_flash_v2_5', hear_engine: g.hear_engine || 'device', libraries: g.libraries || [] };
+      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', dm_memory: g.dm_memory || 'fresh', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', voice_eleven: g.voice_eleven || '', eleven_model: g.eleven_model || 'eleven_flash_v2_5', hear_engine: g.hear_engine || 'device', libraries: g.libraries || [], map_style: g.map_style || 'classic', map_vision: g.map_vision || 'off' };
     showModule(g.module); paintLibs();
     $('f-name').value = g.name || ''; $('f-newname').value = g.new_name || ''; $('f-idea').value = g.new_idea || '';
     if (!(g.campaigns || []).length) form.campaign_mode = 'new';

@@ -49,11 +49,15 @@ TERRAIN = {
     "wall":   {"cost": None, "color": "#2b2520"},
     "tree":   {"cost": None, "color": "#1f3d1a"},
     "void":   {"cost": None, "color": "#000000"},
+    "door":   {"cost": 5,    "color": "#6b4423"},    # closed: blocks sight; walking in opens it (and stops you there)
+    "opendoor": {"cost": 5,  "color": "#8a7356"},
 }
+MOODS = ("day", "dusk", "night", "snow", "fog")
 DEFAULT_LEGEND = {
     ".": "grass", "_": "floor", "=": "wood", ":": "stone", ",": "street",
     "s": "sand", "m": "mud", "~": "water", "^": "roof", "*": "bush",
     "r": "rubble", "D": "deep", "#": "wall", "T": "tree", " ": "void",
+    "+": "door", "/": "opendoor",
 }
 COLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -129,6 +133,22 @@ class Battlemap:
         ch = row[x] if x < len(row) else "."
         return m["legend"].get(ch, "grass")
 
+    def set_door(self, x: int, y: int, open_: bool) -> bool:
+        """Open or close the door on a square. False if there is no door there."""
+        m = self.s["map"]
+        if self.terrain_at(x, y) not in ("door", "opendoor"):
+            return False
+        want = "opendoor" if open_ else "door"
+        ch = next((k for k, v in m["legend"].items() if v == want), None)
+        if ch is None:
+            ch = "/" if open_ else "+"
+            m["legend"][ch] = want
+        while len(m["grid"]) <= y:
+            m["grid"].append("")
+        row = m["grid"][y].ljust(x + 1, ".")
+        m["grid"][y] = row[:x] + ch + row[x + 1:]
+        return True
+
     def enter_cost(self, x: int, y: int) -> Optional[int]:
         return TERRAIN.get(self.terrain_at(x, y), TERRAIN["grass"])["cost"]
 
@@ -176,6 +196,8 @@ class Battlemap:
             d, (x, y) = heapq.heappop(pq)
             if d > best.get((x, y), 1 << 30):
                 continue
+            if (x, y) != start and self.terrain_at(x, y) == "door":
+                continue      # a closed door: you can step into it (and open it) but not through it in one go
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     if not dx and not dy:
@@ -211,16 +233,120 @@ class Battlemap:
                 d["dash"] = bool(self.turn_rec(t).get("dash"))
                 toks.append(d)
             m = self.s["map"]
-            return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks,
+            return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks, "style": self.style(),
                     "turn": cur, "round": rnd, "rev": self.s["rev"],
                     "log": self.s["log"][-6:]}
 
+    def _game(self) -> dict:
+        """The table's game settings (re-read only when the file changes)."""
+        p = os.path.join(os.path.dirname(self.state_file), "table_game.json")
+        try:
+            mt = os.path.getmtime(p)
+            if mt != getattr(self, "_game_mt", None):
+                with open(p, encoding="utf-8") as f:
+                    self._game_cache, self._game_mt = json.load(f), mt
+            return self._game_cache
+        except Exception:
+            return {}
+
+    def style(self) -> str:
+        """How screens draw the map, a per-game setting: "classic" (flat) or "painted" (textures and light)."""
+        v = self._game().get("map_style")
+        return v if v in ("classic", "painted") else "classic"
+
+    def vision_on(self) -> bool:
+        """Line of sight, a per-game setting: players only see what their party can see."""
+        return self._game().get("map_vision") == "party"
+
+    # ── line of sight ────────────────────────────────────────────────────────
+    OPAQUE = ("wall", "roof", "void", "door")  # trees give cover but don't hide what's behind them
+
+    def _clear(self, opaque, ax: float, ay: float, bx: float, by: float, tx: int, ty: int) -> bool:
+        """Nothing opaque between two points (the target square itself may be a wall: you see its face)."""
+        dx, dy = bx - ax, by - ay
+        n = int(max(abs(dx), abs(dy)) * 5) + 1
+        sx, sy = int(ax), int(ay)
+        for i in range(1, n):
+            cx, cy = int(ax + dx * i / n), int(ay + dy * i / n)
+            if (cx, cy) == (tx, ty) or (cx, cy) == (sx, sy):
+                continue
+            if opaque[cy][cx]:
+                return False
+        return True
+
+    def vision(self) -> Optional[dict]:
+        """What the party sees: {"vis": set of visible squares, "seen": all squares seen on this map}. Call with the lock."""
+        m = self.s["map"]
+        if not m:
+            return None
+        cols, rows = m["cols"], m["rows"]
+        eyes = [(t["x"], t["y"]) for t in self.s["tokens"] if t.get("kind") in ("pc", "ally") and not t.get("hidden")
+                and not t.get("down")] or [(t["x"], t["y"]) for t in self.s["tokens"] if t.get("kind") == "pc"]
+        mood = m.get("mood") or "day"
+        lights = [c for c in (parse_cell(str(x)) for x in m.get("lights") or []) if c]
+        key = (m.get("name"), tuple(m["grid"]), tuple(sorted(eyes)), mood, tuple(lights))
+        if getattr(self, "_vis_key", None) == key:
+            return self._vis
+        opaque = [[self.terrain_at(x, y) in self.OPAQUE for x in range(cols)] for y in range(rows)]
+        reach_sq = {"night": 6, "dusk": 12, "fog": 12}.get(mood)       # squares a hero can see without other light
+        lit = set()
+        if reach_sq:
+            for lx, ly in lights:
+                for y in range(max(0, ly - 4), min(rows, ly + 5)):
+                    for x in range(max(0, lx - 4), min(cols, lx + 5)):
+                        if max(abs(x - lx), abs(y - ly)) <= 4 and self._clear(opaque, lx + .5, ly + .5, x + .5, y + .5, x, y):
+                            lit.add((x, y))
+        vis = set()
+        for ex, ey in eyes:
+            for y in range(rows):
+                for x in range(cols):
+                    if (x, y) in vis:
+                        continue
+                    if reach_sq and max(abs(x - ex), abs(y - ey)) > reach_sq and (x, y) not in lit:
+                        continue
+                    if max(abs(x - ex), abs(y - ey)) <= 1:
+                        vis.add((x, y)); continue
+                    for ox, oy in ((.5, .5), (.15, .15), (.85, .15), (.15, .85), (.85, .85)):
+                        if self._clear(opaque, ex + .5, ey + .5, x + ox, y + oy, x, y):
+                            vis.add((x, y)); break
+        seen = self.s.setdefault("seen", {})
+        mk = str(m.get("name"))
+        had = set(tuple(c) for c in seen.get(mk, []))
+        if not vis <= had:
+            seen.clear()                                                 # only the map on the table is remembered
+            seen[mk] = sorted(had | vis)
+        self._vis_key, self._vis = key, {"vis": vis, "seen": set(tuple(c) for c in seen[mk])}
+        return self._vis
+
+    def for_players(self, snap: dict) -> dict:
+        """The snapshot as players may see it: only foes in sight, and squares marked seen or not."""
+        if not snap.get("map") or not self.vision_on():
+            return snap
+        with self.lock:
+            v = self.vision()
+        if not v:
+            return snap
+        m = snap["map"]
+        hidden = [t for t in snap["tokens"] if t.get("kind") == "enemy" and (t["x"], t["y"]) not in v["vis"]]
+        out = dict(snap)
+        out["tokens"] = [t for t in snap["tokens"] if t not in hidden]
+        names = [t["name"].lower() for t in hidden]
+        out["log"] = [ln for ln in snap.get("log") or [] if not any(n in ln.lower() for n in names)]
+        if snap.get("turn") and str(snap["turn"]).lower() in names:
+            out["turn"] = "Someone unseen"
+        out["vision"] = "".join("2" if (x, y) in v["vis"] else "1" if (x, y) in v["seen"] else "0"
+                                for y in range(m["rows"]) for x in range(m["cols"]))
+        return out
+
     def broadcast(self) -> None:
         snap = self.snapshot()
+        view = None
         with self.clients_lock:
             for q in list(self.clients):
+                if getattr(q, "players", False) and view is None:
+                    view = self.for_players(snap)
                 try:
-                    q.put_nowait(snap)
+                    q.put_nowait(view if getattr(q, "players", False) else snap)
                 except queue.Full:
                     self.clients.remove(q)
 
@@ -260,6 +386,8 @@ class Battlemap:
             rec["spent"] = int(rec.get("spent", 0)) + cost
             left = self.budget(t)
             note = f"{t['name']} {frm}→{cell_name(x, y)}" + (f" ({cost} ft, {left} left)" if not force else " (DM)")
+            if self.terrain_at(x, y) == "door" and self.set_door(x, y, True):
+                note += ", opens the door"
             self._changed(note)
             if t["kind"] == "pc" and self.on_pc_moved:
                 try:
@@ -310,10 +438,13 @@ class Battlemap:
         m = {"name": mdef.get("name", "map"), "title": mdef.get("title", mdef.get("name", "Battle map")),
              "cols": cols, "rows": rows, "grid": grid, "legend": legend,
              "image": mdef.get("image"), "labels": mdef.get("labels") or [],
+             "mood": mdef.get("mood") if mdef.get("mood") in MOODS else "day",
+             "lights": [c for c in (mdef.get("lights") or []) if parse_cell(str(c))][:12],
              "terrain": {k: v["color"] for k, v in TERRAIN.items()},
              "costs": {k: v["cost"] for k, v in TERRAIN.items()}}
         with self.lock:
             self.s["map"] = m
+            self.s["seen"] = {}
             if not keep_tokens:
                 self.s["tokens"] = []
             self.s["turns"] = {}
@@ -387,7 +518,17 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
 
     @app.route("/map/state")
     def bm_state():
-        return jsonify(bm.snapshot())
+        snap = bm.snapshot()
+        return jsonify(bm.for_players(snap) if request.headers.get("X-DND-Gateway") == "1" else snap)
+
+    three_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "three")
+
+    @app.route("/map/three/<name>")
+    def bm_three(name):
+        """three.js for the painted map: these two files only."""
+        if name not in ("three.module.js", "three.core.js", "painted.js"):
+            return "Not found", 404
+        return send_from_directory(three_dir, name, mimetype="text/javascript", max_age=0 if name == "painted.js" else 86400)
 
     @app.route("/map/img/<path:fn>")
     def bm_img(fn):
@@ -396,9 +537,11 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     @app.route("/map/stream")
     def bm_stream():
         q: queue.Queue = queue.Queue(maxsize=64)
+        q.players = request.headers.get("X-DND-Gateway") == "1"        # players' screens see only what the party sees
         with bm.clients_lock:
             bm.clients.append(q)
-        q.put_nowait(bm.snapshot())
+        snap = bm.snapshot()
+        q.put_nowait(bm.for_players(snap) if q.players else snap)
 
         def gen():
             try:
@@ -510,6 +653,14 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 t = bm.place(d["name"], c[0], c[1], kind=side.get(str(d["name"]).lower()) or d.get("kind", "enemy"),
                              speed=d.get("speed"), label=d.get("label"))
                 return jsonify({"ok": True, "msg": f"{t['name']} ({t['label']}) at {cell_name(t['x'], t['y'])}"})
+            if op == "door":
+                c = parse_cell(d.get("cell", ""))
+                if not c:
+                    return _err("Bad cell (use like C4).")
+                if not bm.set_door(c[0], c[1], bool(d.get("open"))):
+                    return _err(f"No door at {d.get('cell')}.", 404)
+                bm._changed(f"Door at {cell_name(*c)} {'opens' if d.get('open') else 'closes'}")
+                return jsonify({"ok": True, "msg": f"Door at {cell_name(*c)} {'open' if d.get('open') else 'closed'}."})
             t = bm.token(d.get("name", ""))
             if not t:
                 return _err(f"No token called {d.get('name')!r}.", 404)

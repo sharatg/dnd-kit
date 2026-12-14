@@ -1461,6 +1461,10 @@ EXTRA_FILES = {               # kit file -> display-dir path (copied on every ap
     "battlemap/battlemap.py": "battlemap.py",
     "battlemap/bmap.py": "bmap.py",
     "battlemap/battlemap.html": "templates/battlemap.html",
+    "battlemap/three/three.module.js": "three/three.module.js",     # three.js (MIT) for the painted map
+    "battlemap/three/three.core.js": "three/three.core.js",
+    "battlemap/three/LICENSE": "three/LICENSE",
+    "battlemap/painted.js": "three/painted.js",
     "table/table.py": "table.py",
     "table/table_common.html": "templates/table_common.html",
     "table/table_join.html": "templates/table_join.html",
@@ -2103,6 +2107,7 @@ def apply(d: Path) -> int:
     kit = Path(__file__).resolve().parent
     for src, dst in EXTRA_FILES.items():
         if (kit / src).exists():
+            (d / dst).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(kit / src, d / dst)
             print(f"  + {dst}: copied from kit")
         else:

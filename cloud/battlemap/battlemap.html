@@ -22,6 +22,8 @@
   .btn:active { background:#5a4424; }
   #board { flex:1 1 auto; position:relative; min-height:120px; overflow:hidden; background:#0d0a07; }
   #svg { position:absolute; top:0; left:0; display:block; touch-action:none; cursor:grab; }
+  #paint { position:absolute; top:0; left:0; display:block; pointer-events:none; }
+  #paint[hidden] { display:none; }
   #svg.dragging { cursor:grabbing; }
   #toast { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); max-width:90%;
     background:rgba(20,14,8,.92); border:2px solid var(--gold); border-radius:12px; padding:10px 16px;
@@ -52,6 +54,7 @@
   </div>
   <div id="log"></div>
   <div id="board">
+    <canvas id="paint" hidden></canvas>
     <svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
     <div id="zoom"><button class="btn" id="zin" aria-label="Zoom in">+</button><button class="btn" id="zout" aria-label="Zoom out">−</button><button class="btn" id="zfit" aria-label="Show the whole map">⤢</button><button class="btn" id="ruler" aria-label="Measure a distance" aria-pressed="false">📏</button></div>
     <div id="empty">Loading the map…</div>
@@ -80,6 +83,9 @@
   var pins = {};                                          // pointers down: id -> [x, y]
   var gesture = null;                                     // 'maybe-drag' | 'drag' | 'pan' | 'pinch'
   var portraits = {};                                     // lower-case names with a picture
+  var painter = null, paintState = '';                   // the painted (three.js) map: '' | 'loading' | 'on' | 'failed'
+  var paintCanvas = document.getElementById('paint');
+  var layerFog = null;
   var measuring = false, ruler = null;                    // ruler mode; the line being shown: {a:[x,y], b:[x,y]}
   var FT = 5;                                             // feet per square
 
@@ -136,6 +142,7 @@
     BW = w; BH = h;
     svg.setAttribute('width', w); svg.setAttribute('height', h);
     svg.style.width = w + 'px'; svg.style.height = h + 'px';
+    if (painter) painter.resize(w, h);
     return true;
   }
   function worldSize() { var m = S && S.map; return m ? [m.cols * C, m.rows * C] : [1000, 1000]; }
@@ -154,6 +161,7 @@
   }
   function applyView() {
     if (world) world.setAttribute('transform', 'translate(' + view.x + ' ' + view.y + ') scale(' + view.s + ')');
+    if (painter && paintState === 'on') painter.setView(view, BW, BH);
   }
   function zoomAt(f, sx, sy) {
     var s0 = view.s, s1 = Math.max(0.15, Math.min(s0 * f, 3));
@@ -189,6 +197,30 @@
   var FILL = { roof: 'url(#pt-roof)', water: 'url(#pt-water)', wood: 'url(#pt-wood)', wall: 'url(#pt-wall)',
                bush: 'url(#pt-bush)', mud: 'url(#pt-mud)' };
 
+  // a door across the gap in its wall: shut, a plank door between two posts; open, swung back against one post
+  function drawDoor(m, x, y, open) {
+    var solid = function (t) { return t === 'wall' || t === 'roof' || t === 'void'; };
+    var across = solid(terrainAt(m, x - 1, y)) || solid(terrainAt(m, x + 1, y)) ||
+                 !(solid(terrainAt(m, x, y - 1)) || solid(terrainAt(m, x, y + 1)));
+    var X = x * C, Y = y * C, g = el('g', {}, layerBoard);
+    var inside = function (t) { return t === 'floor' || t === 'wood' || t === 'stone'; };
+    var back = across ? inside(terrainAt(m, x, y - 1)) && !inside(terrainAt(m, x, y + 1))      // swings into the room
+                      : inside(terrainAt(m, x - 1, y)) && !inside(terrainAt(m, x + 1, y));
+    el('rect', { x: X, y: Y, width: C, height: C, fill: m.terrain.opendoor }, g);
+    var post = { fill: '#3b2f27' }, wood = { fill: '#7a4a24', stroke: '#3d240f', 'stroke-width': 3 };
+    if (across) {
+      el('rect', Object.assign({ x: X, y: Y + 38, width: 12, height: 24 }, post), g);
+      el('rect', Object.assign({ x: X + 88, y: Y + 38, width: 12, height: 24 }, post), g);
+      if (open) el('rect', Object.assign({ x: X + 12, y: back ? Y : Y + 50, width: 12, height: 50 }, wood), g);
+      else el('rect', Object.assign({ x: X + 12, y: Y + 43, width: 76, height: 14 }, wood), g);
+    } else {
+      el('rect', Object.assign({ x: X + 38, y: Y, width: 24, height: 12 }, post), g);
+      el('rect', Object.assign({ x: X + 38, y: Y + 88, width: 24, height: 12 }, post), g);
+      if (open) el('rect', Object.assign({ x: back ? X : X + 50, y: Y + 12, width: 50, height: 12 }, wood), g);
+      else el('rect', Object.assign({ x: X + 43, y: Y + 12, width: 14, height: 76 }, wood), g);
+    }
+  }
+
   function drawBoard() {
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     var m = S.map, W = m.cols * C, H = m.rows * C, x, y;
@@ -196,7 +228,8 @@
     world = el('g', {}, svg);
     layerBoard = el('g', {}, world);
     if (m.image) el('image', { href: '/map/img/' + encodeURIComponent(m.image), x: 0, y: 0, width: W, height: H, preserveAspectRatio: 'none' }, layerBoard);
-    for (y = 0; y < m.rows; y++) for (x = 0; x < m.cols; x++) {
+    var painted = paintState === 'on';
+    for (y = 0; y < m.rows && !painted; y++) for (x = 0; x < m.cols; x++) {
       var tr = terrainAt(m, x, y);
       if (m.image && m.costs[tr] !== null) continue;      // on a picture map only shade blocked squares
       if (tr === 'tree') {
@@ -205,9 +238,10 @@
         el('circle', { cx: x * C + 42, cy: y * C + 42, r: 28, fill: '#2f5f27' }, layerBoard);
         continue;
       }
+      if (tr === 'door' || tr === 'opendoor') { drawDoor(m, x, y, tr === 'opendoor'); continue; }
       el('rect', { x: x * C, y: y * C, width: C, height: C, fill: FILL[tr] || m.terrain[tr] || '#4f7a3a', opacity: m.image ? .55 : 1 }, layerBoard);
     }
-    var grid = el('g', { stroke: 'rgba(0,0,0,.35)', 'stroke-width': 2 }, layerBoard);
+    var grid = el('g', { stroke: painted ? 'rgba(0,0,0,.22)' : 'rgba(0,0,0,.35)', 'stroke-width': painted ? 1.5 : 2 }, layerBoard);
     for (x = 0; x <= m.cols; x++) el('line', { x1: x * C, y1: 0, x2: x * C, y2: H }, grid);
     for (y = 0; y <= m.rows; y++) el('line', { x1: 0, y1: y * C, x2: W, y2: y * C }, grid);
     var lab = el('g', { fill: '#bfa878', 'font-size': 30, 'text-anchor': 'middle', 'font-family': 'Georgia, serif' }, layerBoard);
@@ -225,12 +259,32 @@
       el('text', { x: lx * C + 50, y: ly * C + 58, fill: '#fff8e0', 'font-size': 26, 'text-anchor': 'middle', 'font-style': 'italic',
         stroke: '#000', 'stroke-width': 5, 'paint-order': 'stroke', 'font-family': 'Georgia, serif' }, layerBoard).textContent = L.text;
     });
+    var fb = el('filter', { id: 'fogblur', filterUnits: 'userSpaceOnUse', x: -200, y: -200, width: W + 400, height: H + 400 }, svg.querySelector('defs'));
+    el('feGaussianBlur', { stdDeviation: 16 }, fb);
+    layerFog = el('g', { filter: 'url(#fogblur)' }, world);
     layerReach = el('g', {}, world);
     layerPath = el('g', {}, world);
     layerTok = el('g', {}, world);
     applyView();
   }
 
+  // Squares the party can't see: dark if never seen, dimmed if seen before. The table only sends foes in sight.
+  function drawFog() {
+    if (!layerFog) return;
+    while (layerFog.firstChild) layerFog.removeChild(layerFog.firstChild);
+    var v = S && S.vision, m = S && S.map;
+    if (!v || !m || v.length !== m.cols * m.rows) return;
+    for (var y = 0; y < m.rows; y++) {
+      var x = 0;
+      while (x < m.cols) {
+        var k = v.charAt(y * m.cols + x), x0 = x;
+        while (x < m.cols && v.charAt(y * m.cols + x) === k) x++;
+        if (k === '2') continue;
+        el('rect', { x: x0 * C - (x0 ? 0 : 60), y: y * C - (y ? 0 : 60), width: (x - x0) * C + (x0 ? 0 : 60) + (x === m.cols ? 60 : 0),
+          height: C + (y ? 0 : 60) + (y === m.rows - 1 ? 60 : 0), fill: '#000', opacity: k === '0' ? .9 : .5 }, layerFog);
+      }
+    }
+  }
   function drawReach() {
     if (!layerReach) return;
     while (layerReach.firstChild) layerReach.removeChild(layerReach.firstChild);
@@ -287,10 +341,19 @@
       return;
     }
     emptyEl.hidden = true;
-    var key = S.map.name + '|' + S.map.cols + 'x' + S.map.rows + '|' + (S.map.image || '') + '|' + S.map.grid.join('');
-    if (key !== mapKey || !world) { mapKey = key; ruler = null; drawBoard(); fit(); }
+    var wantPaint = S.style === 'painted' && !S.map.image && paintState !== 'failed';
+    if (wantPaint && !paintState) loadPainter();
+    if (!wantPaint && paintState === 'on') stopPainter();
+    var key = paintState + '|' + (S.map.mood || '') + '|' + (S.map.lights || []).join(',') + '|' + S.map.name + '|' + S.map.cols + 'x' + S.map.rows + '|' + (S.map.image || '') + '|' + S.map.grid.join('');
+    if (key !== mapKey || !world) {
+      var same = mapKey && mapKey.split('|').slice(3, 6).join('|') === key.split('|').slice(3, 6).join('|');
+      mapKey = key; ruler = null; drawBoard();
+      if (!same || !userMoved) fit(); else applyView();
+      if (painter && paintState === 'on') { painter.setMap(S.map); painter.setView(view, BW, BH); }
+    }
     document.getElementById('title').textContent = S.map.title || 'Battle Map';
-    drawReach(); drawTokens(); status();
+    drawFog(); drawReach(); drawTokens(); status();
+    if (painter && paintState === 'on') painter.setHeroes(S.tokens.filter(function (t) { return t.kind === 'pc' && !t.down; }).map(function (t) { return [t.x, t.y]; }));
   }
   function status() {
     var cur = S.turn ? S.tokens.find(function (t) { return lc(t.name) === lc(S.turn); }) : null;
@@ -508,6 +571,31 @@
     });
   };
   document.getElementById('back').onclick = function () { window.parent.postMessage({ dndMapClose: true }, '*'); };
+
+  // ── painted map (three.js), only when the game asks for it ─────────────
+  function paintFailed(why) {
+    try { console.warn('Painted map off:', why); } catch (_) {}
+    if (painter) { try { painter.dispose(); } catch (_) {} }
+    painter = null; paintState = 'failed'; paintCanvas.hidden = true; mapKey = ''; if (S) render();
+  }
+  function stopPainter() {
+    if (painter) { try { painter.dispose(); } catch (_) {} }
+    painter = null; paintState = ''; paintCanvas.hidden = true; mapKey = '';
+  }
+  function loadPainter() {
+    paintState = 'loading';
+    var ok = false;
+    try { var t = document.createElement('canvas'); ok = !!(window.WebGL2RenderingContext && t.getContext('webgl2')); } catch (_) {}
+    if (!ok) { paintFailed('no WebGL2'); return; }
+    Promise.all([import('/map/three/three.module.js'), import('/map/three/painted.js')]).then(function (mods) {
+      if (paintState !== 'loading') return;
+      painter = mods[1].makePainter(mods[0], paintCanvas, paintFailed);
+      if (paintState === 'failed') return;
+      BW = 0; BH = 0; size();
+      paintState = 'on'; paintCanvas.hidden = false; mapKey = '';
+      if (S) render();
+    }).catch(function (e) { paintFailed(e && e.message || String(e)); });
+  }
 
   // ── live updates ────────────────────────────────────────────────────────
   // The map is fetched at once, then kept fresh by the live feed, with a slow check in case the feed is blocked.

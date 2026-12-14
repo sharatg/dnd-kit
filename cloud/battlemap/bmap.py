@@ -12,6 +12,7 @@
   bmap.py remove "Thug 1"
   bmap.py undo "Isamu"                 put a token back where its turn started
   bmap.py newturn                      fresh movement for all (only needed with no initiative running)
+  bmap.py door C4 open|close            open or shut a door (+ closed, / open in the map; a hero walking in opens it)
   bmap.py hide | unhide | clear
 
 Turns come from the normal initiative tracker: push_stats.py --turn-order / --turn-current.
@@ -86,7 +87,8 @@ def show():
         print("No map loaded.  bmap.py maps / bmap.py load <name>")
         return
     sym = {"grass": ".", "floor": "_", "wood": "=", "stone": ":", "street": ",", "sand": "s", "mud": "m",
-           "water": "~", "roof": "^", "bush": "*", "rubble": "r", "deep": "D", "wall": "#", "tree": "T", "void": " "}
+           "water": "~", "roof": "^", "bush": "*", "rubble": "r", "deep": "D", "wall": "#", "tree": "T", "void": " ",
+           "door": "+", "opendoor": "/"}
     toks = {(t["x"], t["y"]): t for t in s["tokens"]}
     print(f"{m['title']}  ({m['cols']}x{m['rows']} squares, 5 ft each)  — map {'ON the TV' if s['active'] else 'hidden'}")
     print("    " + "".join(f"{chr(65 + x):>3}" for x in range(m["cols"])))
@@ -101,7 +103,7 @@ def show():
                 ch = row[x] if x < len(row) else "."
                 line.append(f"{sym.get(m['legend'].get(ch, 'grass'), '.'):>3}")
         print(f"{y + 1:>3} " + "".join(line))
-    print("Legend: . grass  ~ water(difficult)  ^ roof(difficult)  * bush(difficult)  = wood  : stone  # wall  T tree")
+    print("Legend: . grass  ~ water(difficult)  ^ roof(difficult)  * bush(difficult)  = wood  : stone  # wall  T tree  + door  / open door")
     if s.get("turn"):
         print((f"Round {s['round']} — " if s.get("round") else "") + f"{s['turn']}'s turn")
     print("Tokens:")
@@ -124,6 +126,8 @@ def show():
 def parse_text_map(text: str) -> dict:
     """A map written as plain text (the hosted DM can't save JSON through its tools):
         title: Mother Ember Ward Courtyard
+        mood: night                       (optional: day, dusk, night, snow, fog)
+        light: C3 H7                      (optional: torches or fires that light the painted map)
         start: F6 G6                      (where the heroes stand)
         label: G4 Well                    (one per line; no secrets)
         enemy: Ice Mephit 1 at G3, speed 30
@@ -147,6 +151,10 @@ def parse_text_map(text: str) -> dict:
             m["title"] = val
         elif key in ("start", "party_start"):
             m["party_start"] = val.replace(",", " ").split()
+        elif key == "mood" and val:
+            m["mood"] = val.split()[0].lower()
+        elif key in ("light", "lights") and val:
+            m["lights"] = m.get("lights", []) + val.replace(",", " ").split()
         elif key == "label" and val:
             c, _, t = val.partition(" ")
             m["labels"].append({"cell": c.strip(), "text": t.strip()})
@@ -220,6 +228,10 @@ def main():
         dm("speed", name=args[0], speed=int(args[1]))
     elif c in ("hide", "clear", "newturn"):
         dm(c)
+    elif c == "door":
+        if len(args) < 2 or args[1] not in ("open", "close"):
+            sys.exit("usage: bmap.py door C4 open|close")
+        dm("door", cell=args[0], open=args[1] == "open")
     elif c == "unhide":
         dm("show")
     else:

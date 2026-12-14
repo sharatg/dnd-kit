@@ -28,7 +28,7 @@ COOKIES = {"player": COOKIE, "tv": COOKIE + "-tv"}
 
 PAGES = {"/": None, "/join": None, "/play": "player", "/tv": "tv", "/map": None}
 GETS = {"/game", "/portraits", "/map/state", "/map/reach", "/srd-lookup", "/srd-spells", "/favicon.ico"}
-GET_RE = re.compile(r"/(?:portrait|scene|audio/sfx|map/img|icons)/[^/\\]{1,120}")
+GET_RE = re.compile(r"/(?:portrait|scene|audio/sfx|map/img|map/three|icons)/[^/\\]{1,120}")
 STREAMS = {"/stream", "/map/stream"}
 POSTS = {
     "player": {"/game/join", "/game/hello", "/game/bye", "/player-input/stage", "/player-input/ready",
@@ -256,6 +256,8 @@ async def forward(req, method, path, query="", data=None, ctype=None, device="")
         out.headers["Content-Type"] = ct
         if path.startswith("/audio/"):
             out.headers["Cache-Control"] = "private, max-age=3600"
+        elif path.startswith("/map/three/three.") and r.status == 200:      # three.js: the same for everyone, keep it a day
+            out.headers["Cache-Control"] = "public, max-age=86400"
         return out
 
 
