@@ -182,13 +182,21 @@ class Battlemap:
     def side(self, t: dict) -> str:
         return "enemy" if t["kind"] == "enemy" else "party"
 
-    def reach(self, t: dict, limit: int) -> dict[tuple[int, int], int]:
-        """Dijkstra: every square this token can end on within `limit` feet → cost."""
+    def unseen_ids(self) -> set:
+        """Foes the party can't see (with line of sight on). Call with the lock."""
+        if not self.s.get("map") or not self.vision_on():
+            return set()
+        v = self.vision()
+        return {o["id"] for o in self.s["tokens"] if o.get("kind") == "enemy" and (o["x"], o["y"]) not in v["vis"]} if v else set()
+
+    def reach(self, t: dict, limit: int, ignore: frozenset = frozenset()) -> dict[tuple[int, int], int]:
+        """Dijkstra: every square this token can end on within `limit` feet → cost.
+        `ignore`: tokens to treat as absent (what a player's screen shows must not outline unseen foes)."""
         m = self.s["map"]
         if not m:
             return {}
         occupied = {(o["x"], o["y"]): o for o in self.s["tokens"]
-                    if o["id"] != t["id"] and not o.get("hidden")}
+                    if o["id"] != t["id"] and not o.get("hidden") and o["id"] not in ignore}
         start = (t["x"], t["y"])
         best = {start: 0}
         pq = [(0, start)]
@@ -374,6 +382,10 @@ class Battlemap:
                     return False, f"{cell_name(x, y)} is blocked or taken."
             else:
                 r = self.reach(t, left)
+                if (x, y) not in r and who == "player":
+                    unseen = frozenset(self.unseen_ids())
+                    if unseen and (x, y) in self.reach(t, left, unseen):
+                        return False, "Something unseen is in the way."
                 if (x, y) not in r:
                     full = self.reach(t, 10_000)
                     if (x, y) in full:
@@ -580,7 +592,8 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             t = bm.token(request.args.get("token", ""))
             if not t:
                 return _err("No such token.", 404)
-            r = bm.reach(t, bm.budget(t))
+            hide = frozenset(bm.unseen_ids()) if request.headers.get("X-DND-Gateway") == "1" else frozenset()
+            r = bm.reach(t, bm.budget(t), hide)
             return jsonify({"ok": True, "left": bm.budget(t),
                             "cells": [[x, y, c] for (x, y), c in r.items()]})
 

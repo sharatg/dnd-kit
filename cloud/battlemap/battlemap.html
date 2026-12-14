@@ -260,7 +260,7 @@
         stroke: '#000', 'stroke-width': 5, 'paint-order': 'stroke', 'font-family': 'Georgia, serif' }, layerBoard).textContent = L.text;
     });
     var fb = el('filter', { id: 'fogblur', filterUnits: 'userSpaceOnUse', x: -200, y: -200, width: W + 400, height: H + 400 }, svg.querySelector('defs'));
-    el('feGaussianBlur', { stdDeviation: 16 }, fb);
+    el('feGaussianBlur', { stdDeviation: 9 }, fb);
     layerFog = el('g', { filter: 'url(#fogblur)' }, world);
     layerReach = el('g', {}, world);
     layerPath = el('g', {}, world);
@@ -269,19 +269,102 @@
   }
 
   // Squares the party can't see: dark if never seen, dimmed if seen before. The table only sends foes in sight.
+  // ── line of sight, drawn smoothly ───────────────────────────────────────
+  // The table decides which squares (and so which foes) players get; this only shapes the shadow on screen: rays from
+  // each hero (and each lamp at night) stop at wall edges, like Roll20's dynamic lighting.
+  var OPAQ = { wall: 1, roof: 1, void: 1, door: 1 }, losCache = { key: '', shapes: null };
+  function wallSegs(m) {
+    var op = function (x, y) { return x < 0 || y < 0 || x >= m.cols || y >= m.rows || !!OPAQ[terrainAt(m, x, y)]; };
+    var segs = [], x, y, run;
+    for (y = 0; y <= m.rows; y++) {               // horizontal edges between a see-through and a solid square, merged
+      run = -1;
+      for (x = 0; x <= m.cols; x++) {
+        var e = x < m.cols && op(x, y - 1) !== op(x, y);
+        if (e && run < 0) run = x;
+        if (!e && run >= 0) { segs.push([run * C, y * C, x * C, y * C]); run = -1; }
+      }
+    }
+    for (x = 0; x <= m.cols; x++) {
+      run = -1;
+      for (y = 0; y <= m.rows; y++) {
+        var f = y < m.rows && op(x - 1, y) !== op(x, y);
+        if (f && run < 0) run = y;
+        if (!f && run >= 0) { segs.push([x * C, run * C, x * C, y * C]); run = -1; }
+      }
+    }
+    return segs;
+  }
+  function sightPoly(ox, oy, segs) {
+    var pts = [], seen = {}, angles = [];
+    segs.forEach(function (s) {
+      [[s[0], s[1]], [s[2], s[3]]].forEach(function (p) {
+        var k = p[0] + ',' + p[1]; if (seen[k]) return; seen[k] = 1;
+        var a = Math.atan2(p[1] - oy, p[0] - ox); angles.push(a - 1e-4, a, a + 1e-4);
+      });
+    });
+    angles.forEach(function (a) {
+      var dx = Math.cos(a), dy = Math.sin(a), best = Infinity;
+      for (var i = 0; i < segs.length; i++) {
+        var s = segs[i], sx = s[2] - s[0], sy = s[3] - s[1], den = dx * sy - dy * sx;
+        if (Math.abs(den) < 1e-9) continue;
+        var t = ((s[0] - ox) * sy - (s[1] - oy) * sx) / den, u = ((s[0] - ox) * dy - (s[1] - oy) * dx) / den;
+        if (t > 0 && u >= 0 && u <= 1 && t < best) best = t;
+      }
+      if (best < Infinity) pts.push([a, ox + dx * best, oy + dy * best]);
+    });
+    pts.sort(function (p, q) { return p[0] - q[0]; });
+    return pts.length ? 'M' + pts.map(function (p) { return p[1].toFixed(1) + ' ' + p[2].toFixed(1); }).join('L') + 'Z' : '';
+  }
+  function losShapes(m) {
+    var eyes = S.tokens.filter(function (t) { return (t.kind === 'pc' || t.kind === 'ally') && !t.hidden && !t.down; });
+    if (!eyes.length) eyes = S.tokens.filter(function (t) { return t.kind === 'pc'; });
+    var mood = m.mood || 'day', far = { night: 6, dusk: 12, fog: 12 }[mood] || 0;
+    var lamps = far ? (m.lights || []).map(function (c) { var r = /^([A-Za-z])(\d+)$/.exec(String(c)); return r && [r[1].toUpperCase().charCodeAt(0) - 65, +r[2] - 1]; }).filter(Boolean) : [];
+    var key = m.grid.join('') + '|' + mood + '|' + lamps.join(';') + '|' + eyes.map(function (t) { return t.x + ',' + t.y; }).sort().join(';');
+    if (losCache.key === key) return losCache.shapes;
+    var segs = wallSegs(m), shapes = [];
+    function add(x, y, r) {
+      if (OPAQ[terrainAt(m, x, y)]) return;
+      var d = sightPoly(x * C + 50, y * C + 50, segs);
+      if (d) shapes.push({ d: d, x: x, y: y, r: r });
+    }
+    eyes.forEach(function (t) { add(t.x, t.y, far); });
+    lamps.forEach(function (l) { add(l[0], l[1], 4); });
+    losCache = { key: key, shapes: shapes };
+    return shapes;
+  }
   function drawFog() {
     if (!layerFog) return;
     while (layerFog.firstChild) layerFog.removeChild(layerFog.firstChild);
     var v = S && S.vision, m = S && S.map;
     if (!v || !m || v.length !== m.cols * m.rows) return;
-    for (var y = 0; y < m.rows; y++) {
-      var x = 0;
+    var W = m.cols * C, H = m.rows * C, shapes = losShapes(m), x, y, dark = layerFog;
+    if (shapes.length) {                          // dim everything but what is in sight right now
+      var d = el('defs', {}, layerFog), mask = el('mask', { id: 'losmask', maskUnits: 'userSpaceOnUse', x: -60, y: -60, width: W + 120, height: H + 120 }, d);
+      el('rect', { x: -60, y: -60, width: W + 120, height: H + 120, fill: '#fff' }, mask);
+      shapes.forEach(function (s, i) {
+        var at = {};
+        if (s.r) {
+          var cp = el('clipPath', { id: 'losclip' + i }, d), h = (s.r + .5) * C;
+          el('rect', { x: s.x * C + 50 - h, y: s.y * C + 50 - h, width: 2 * h, height: 2 * h, rx: C * 2.2 }, cp);
+          at['clip-path'] = 'url(#losclip' + i + ')';
+        }
+        at.d = s.d; at.fill = '#000';
+        el('path', at, mask);
+      });
+      for (y = 0; y < m.rows; y++) for (x = 0; x < m.cols; x++)     // the faces of walls in sight stay lit
+        if (v.charAt(y * m.cols + x) === '2' && OPAQ[terrainAt(m, x, y)]) el('rect', { x: x * C, y: y * C, width: C, height: C, fill: '#000' }, mask);
+      el('rect', { x: -60, y: -60, width: W + 120, height: H + 120, fill: '#000', opacity: .5, mask: 'url(#losmask)' }, layerFog);
+      dark = el('g', { mask: 'url(#losmask)' }, layerFog);
+    }
+    for (y = 0; y < m.rows; y++) {                // never seen: nearly black (with no shapes, the old squares)
+      x = 0;
       while (x < m.cols) {
         var k = v.charAt(y * m.cols + x), x0 = x;
         while (x < m.cols && v.charAt(y * m.cols + x) === k) x++;
-        if (k === '2') continue;
+        if (shapes.length ? k === '1' : k === '2') continue;   // with shapes, the sight shape alone decides what is lit
         el('rect', { x: x0 * C - (x0 ? 0 : 60), y: y * C - (y ? 0 : 60), width: (x - x0) * C + (x0 ? 0 : 60) + (x === m.cols ? 60 : 0),
-          height: C + (y ? 0 : 60) + (y === m.rows - 1 ? 60 : 0), fill: '#000', opacity: k === '0' ? .9 : .5 }, layerFog);
+          height: C + (y ? 0 : 60) + (y === m.rows - 1 ? 60 : 0), fill: '#000', opacity: k !== '1' ? (shapes.length ? .8 : .9) : .5 }, dark);
       }
     }
   }

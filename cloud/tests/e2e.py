@@ -200,6 +200,13 @@ _h0 = _hid(); _thru = J(D5("POST", "/map/dm", {"op": "move", "name": "Ash", "cel
 ok("doors: shut hides the room; no walking through; stepping in opens it", _h0 and not _thru.get("ok") and _in.get("ok") and "opens the door" in _in.get("msg", "") and not _hid(), (_h0, _thru, _in))
 D5("POST", "/map/dm", {"op": "move", "name": "Ash", "cell": "C5"}); _sh = J(D5("POST", "/map/dm", {"op": "door", "cell": "C4", "open": False})); time.sleep(.3)
 ok("doors: the DM can shut one, and the room is hidden again", _sh.get("ok") and _hid() and J(D5("POST", "/map/dm", {"op": "door", "cell": "A1", "open": True})).get("ok") is not True, _sh)
+# a hidden foe must not leave a hole in a player's reach; walking into it is stopped without naming it
+D5("POST", "/map/dm", {"op": "load", "map": {"name": "reachtest", "grid": ["........", "..#.....", "..#.....", "..#.....", "........"]}})
+D5("POST", "/map/dm", {"op": "place", "name": "Ash", "cell": "A3", "kind": "pc"}); D5("POST", "/map/dm", {"op": "place", "name": "Corner Ghoul", "cell": "D3"}); time.sleep(.3)
+_rp = J(G(a, "GET", "/map/reach?token=Ash")); _rd = J(D5("GET", "/map/reach?token=Ash"))
+_mv = J(G(a, "POST", "/map/move", {"character": "Ash", "token": "Ash", "x": 3, "y": 2}))
+ok("line of sight: no reach hole where an unseen foe stands", [3, 2] in [c[:2] for c in _rp.get("cells", [])] and [3, 2] not in [c[:2] for c in _rd.get("cells", [])]
+   and not _mv.get("ok") and "unseen" in json.dumps(_mv) and "Ghoul" not in json.dumps(_mv), (_rp, _mv))
 T("POST", "/game/save", {"map_vision": "off", "map_style": "classic"}); D5("POST", "/map/dm", {"op": "clear"})
 ok("line of sight off: everything shows again", "vision" not in J(G(a, "GET", "/map/state")))
 ok("the DM pass still opens nothing else", all(D5(m, p, {} if m == "POST" else None)[0] == 403 for m, p in [("POST", "/game/start"), ("GET", "/invites"), ("POST", "/game/apikey"), ("POST", "/device/approve"), ("GET", "/game?admin=1")]))
