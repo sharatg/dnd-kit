@@ -39,9 +39,10 @@ SPEND = os.path.join(RT, "openai_spend.jsonl")      # one spend log for every pa
 class VoiceError(Exception):
     """status is the HTTP code for the page: 502 = try again, 422 = skip this line, 503 = not set up."""
 
-    def __init__(self, msg: str, status: int = 502):
+    def __init__(self, msg: str, status: int = 502, out_of_credits: bool = False):
         super().__init__(msg)
         self.status = status
+        self.out_of_credits = out_of_credits      # the narrator may hand over to OpenAI
 
 
 def api_key() -> str:
@@ -120,7 +121,7 @@ def friendly(code: int, body: str) -> VoiceError:
     except Exception:
         status, msg = "", body[:200]
     if status == "quota_exceeded":
-        return VoiceError("ElevenLabs: the account is out of credits for this month. Add credits, or switch the narrator in the console.", 503)
+        return VoiceError("ElevenLabs: the account is out of credits for this month. Add credits, or switch the narrator in the console.", 503, True)
     if code == 401 or status in ("invalid_api_key", "missing_permissions"):
         return VoiceError("ElevenLabs refused the key (" + (status or "401") + "). Check it in the console, and that it may use Text to Speech and Voices.", 503)
     if code == 402:

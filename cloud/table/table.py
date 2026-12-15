@@ -365,6 +365,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         out["owners"] = {h: w for h, w in sheets().items() if w}     # hero -> the player named on its sheet
         out["voice"] = voice_now() or read_voice() or ""
         out["voice_engine"] = engine()
+        out["voice_fallback"] = bool(tts is not None and getattr(tts, "fallback_now", lambda: False)())   # OpenAI standing in for ElevenLabs
         out["hear_engine"] = game["hear_engine"] if hear_ready() else "device"
         return out
 

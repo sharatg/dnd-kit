@@ -510,7 +510,7 @@
     $('enginehint').textContent = eng === 'openai'
       ? (G.openai_key ? 'About 9 cents per minute of speech.' : 'Save an OpenAI API key under Pictures first.')
       : eng === 'elevenlabs'
-      ? (!G.eleven_key ? 'Save your ElevenLabs API key below.' : (form.eleven_model || '').includes('flash') ? 'About 5 cents per 1,000 characters (a long session reads about 60,000).' : 'About 10 cents per 1,000 characters (a long session reads about 60,000).')
+      ? (!G.eleven_key ? 'Save your ElevenLabs API key below.' : G.voice_fallback ? 'ElevenLabs is out of credits, so OpenAI is reading the story for now. ElevenLabs is tried again every 30 minutes.' : ((form.eleven_model || '').includes('flash') ? 'About 5 cents per 1,000 characters (a long session reads about 60,000).' : 'About 10 cents per 1,000 characters (a long session reads about 60,000).') + (G.openai_key ? ' If ElevenLabs runs out of credits, OpenAI takes over.' : ' Save an OpenAI key too, and OpenAI takes over if ElevenLabs runs out of credits.'))
       : (G.has_local ? '' : 'No voice server is set up on this computer. Choose OpenAI, or the TV uses its own built-in voice.');
   }
   $('f-emodel').onchange = () => { form.eleven_model = $('f-emodel').value; fillVoices(); };

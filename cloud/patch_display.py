@@ -258,6 +258,8 @@ def synthesize_strict(text: str, voice: str = "", timeout: float = DEFAULT_TIMEO
     text = (text or "").strip()[:MAX_TEXT_CHARS]
     if not text:
         raise TtsError("empty text")
+    if eng == "elevenlabs" and fallback_now():
+        return _openai_stand_in(text, use_cache)
     mod = _oai if eng == "openai" else _el
     model = _oai.VOICE_MODEL if eng == "openai" else (_ENGINE["eleven_model"] or _el.DEFAULT_MODEL)
     k = cache_key(voice, text, model=model)
@@ -267,7 +269,43 @@ def synthesize_strict(text: str, voice: str = "", timeout: float = DEFAULT_TIMEO
     try:
         pcm = _oai.speak(text, voice) if eng == "openai" else _el.speak(text, voice, model, timeout=max(timeout, 60))
     except mod.VoiceError as e:
+        if eng == "elevenlabs" and getattr(e, "out_of_credits", False) and _openai_ready():
+            _FALLBACK["until"] = _time.time() + FALLBACK_SECS
+            print("  (narrator: ElevenLabs is out of credits; OpenAI reads the story for now)")
+            return _openai_stand_in(text, use_cache)
         err = TtsError(str(e))
+        err.status = e.status
+        raise err from e
+    cache_put(k, pcm)
+    return pcm
+
+
+# ElevenLabs out of credits: OpenAI reads instead, and ElevenLabs is tried again after a while
+# (credits may have been added). Only for running out, never for a bad key or a refused line.
+import time as _time
+FALLBACK_SECS = float(os.environ.get("DND_VOICE_FALLBACK_SECS") or 1800)
+_FALLBACK = {{"until": 0.0}}
+
+
+def _openai_ready() -> bool:
+    return _oai is not None and bool(_oai.api_key())
+
+
+def fallback_now() -> bool:
+    """Is OpenAI standing in for ElevenLabs right now?"""
+    return engine() == "elevenlabs" and _FALLBACK["until"] > _time.time() and _openai_ready()
+
+
+def _openai_stand_in(text: str, use_cache: bool) -> bytes:
+    voice = _ENGINE["openai_voice"] if _ENGINE["openai_voice"] in _oai.VOICES else _oai.DEFAULT_VOICE
+    k = cache_key(voice, text, model=_oai.VOICE_MODEL)
+    hit = cache_get(k) if use_cache else None
+    if hit is not None:
+        return hit
+    try:
+        pcm = _oai.speak(text, voice)
+    except _oai.VoiceError as e:
+        err = TtsError("ElevenLabs is out of credits, and OpenAI couldn't stand in: " + str(e))
         err.status = e.status
         raise err from e
     cache_put(k, pcm)
