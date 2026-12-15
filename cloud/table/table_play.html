@@ -127,6 +127,10 @@
   #rollbtn { width: 100%; height: 72px; border-radius: 18px; border: 0; background: var(--gold); color: #1A130C; font: 800 26px var(--sans); cursor: pointer; }
   #rollbtn:disabled { opacity: .5; }
   .roll .star { font-size: 15px; color: var(--mute); }
+  .roll .insp { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; color: var(--gold2); cursor: pointer; min-height: 44px; }
+  .roll .insp input { width: 26px; height: 26px; accent-color: var(--gold); }
+  .roll .insp small { font-weight: 500; color: var(--mute); }
+  .roll .inspnote { font-size: 15px; color: var(--ink2); max-width: 460px; }
   #toast { position: fixed; left: 50%; bottom: 140px; transform: translateX(-50%); padding: 12px 20px; border-radius: 14px; background: var(--panel2); border: 1px solid var(--line2); z-index: 40; font-weight: 600; }
   #foldbtn { display: none; }
   @media (max-width: 760px) {
@@ -220,7 +224,8 @@
     <div class="die" id="die">20</div>
     <span class="res" id="rollres" role="status"></span>
     <button type="button" id="rollbtn">Tap to roll</button>
-    <span class="star" id="rollstar" hidden>Have a gold star ★? Tell the DM you want to use it to roll again.</span>
+    <label class="insp" id="rollstar" hidden><input type="checkbox" id="inspuse"> <span>Use inspiration ★ <small>roll with advantage</small></span></label>
+    <span class="inspnote" id="inspnote" hidden></span>
   </div>
 </div>
 <div class="scrim" id="claim" hidden>
@@ -951,7 +956,20 @@
   $('v-story').onclick = () => setView('story');
   $('v-map').onclick = () => setView('map');
   T.mapStream(snap => { const was = mapActive; mapActive = !!snap.active; if (was !== mapActive && view === 'map') renderMapView(); renderHead(); });
-  window.addEventListener('message', e => { if (e.data && e.data.dndMapClose) setView('story'); });
+  // The map's tactical panel: it gets this hero's sheet, hands back what the hero chose (added to the move),
+  // and on End turn the move goes to the DM; the server adds the turn plan, with cover, to it.
+  const mapWin = () => [$('mapinline'), $('mapframe')].map(f => f && f.contentWindow).filter(Boolean);
+  function heroToMap() { const p = hasSheet(sel) ? player(sel) : null; mapWin().forEach(w => { try { w.postMessage({ dndHero: p }, '*'); } catch (_) {} }); }
+  window.addEventListener('message', e => {
+    if (!e.data) return;
+    if (e.data.dndMapClose) setView('story');
+    if (e.data.dndMapWantHero) heroToMap();
+    if (e.data.dndMapSay) { const m = $('move'), t = String(e.data.dndMapSay).slice(0, 200); m.value = (m.value.trim() ? m.value.trim() + ' ' : '') + t; }
+    if (e.data.dndMapEndTurn) {
+      const m = $('move'); if (!m.value.trim()) m.value = 'I end my turn.';
+      send();
+    }
+  });
 
   // ── rolls ───────────────────────────────────────────────────────────
   const rollQ = [];   // {req, hero}
@@ -978,15 +996,35 @@
       (r.dc ? '. You need <b>' + T.esc(r.dc) + '</b>.' : '.') + (r.advantage === 'advantage' ? ' Roll twice, keep the best!' : r.advantage === 'disadvantage' ? ' Roll twice, keep the worst.' : '');
     $('die').textContent = spec === '1d20' ? '20' : spec.replace(/^1/, '');
     $('rollres').textContent = ''; $('rollbtn').disabled = false; $('rollbtn').textContent = 'Tap to roll';
-    $('rollstar').hidden = !p.inspiration;
+    // 2014 rules: inspiration gives advantage and is spent before the roll, so the box is ticked first.
+    $('inspuse').checked = false; $('inspuse').disabled = false; $('inspnote').hidden = true;
+    $('rollstar').hidden = !(p.inspiration && spec === '1d20');
     $('rolldlg').hidden = false; $('rollbtn').focus();
   }
+  $('inspuse').onchange = () => {
+    if (!rolling) return;
+    const a = rolling.req.advantage || 'normal', on = $('inspuse').checked, n = $('inspnote');
+    n.hidden = !on;
+    n.textContent = a === 'disadvantage' ? 'This roll has disadvantage. Inspiration cancels it out: you roll one d20 as normal, and your inspiration is still used up.'
+      : a === 'advantage' ? 'You already have advantage, so inspiration adds nothing here. Keep it for later?'
+      : 'You will roll two d20s and keep the higher. Your inspiration is used up.';
+  };
   $('rollbtn').onclick = async () => {
     if (!rolling) return;
-    const r = rolling.req; $('rollbtn').disabled = true; $('die').classList.add('spin');
+    const r = rolling.req; $('rollbtn').disabled = true;
+    let adv = r.advantage || 'normal', label = r.label || '';
+    if ($('inspuse').checked && !$('rollstar').hidden) {
+      $('inspuse').disabled = true;
+      const s = await T.post('/player-input/inspiration', { character: rolling.hero, label, cancels: adv === 'disadvantage' });
+      if (!s.ok) { toast(s.error || 'Could not use inspiration.'); $('inspuse').checked = false; $('inspuse').disabled = false; $('rollbtn').disabled = false; return; }
+      adv = adv === 'disadvantage' ? 'normal' : 'advantage';
+      label = (label ? label + ' ' : '') + '(inspiration)';
+    }
+    $('inspuse').disabled = true;
+    $('die').classList.add('spin');
     const t0 = Date.now();
     const j = await T.post('/player-input/dice', { character: rolling.hero, spec: r.spec || '1d20', modifier: +r.modifier || 0,
-      advantage: r.advantage || 'normal', label: r.label || '', request_id: r.request_id });
+      advantage: adv, label: label.slice(0, 60), request_id: r.request_id });
     await new Promise(res => setTimeout(res, Math.max(0, 900 - (Date.now() - t0))));
     $('die').classList.remove('spin');
     if (j && j.total !== undefined) {
@@ -1026,7 +1064,7 @@
   const startStream = () => T.stream(seatHeroes[0], p => {
     if (p.replay_batch) { story.clear(); p.replay_batch.forEach(e => story.add(e, true)); }
     if (p.clear) story.clear();
-    if (p.stats) { stats = Object.assign(stats, p.stats); followTurn(); renderAll(); }
+    if (p.stats) { stats = Object.assign(stats, p.stats); followTurn(); renderAll(); heroToMap(); }
     if (p.table) { game = Object.assign(game, p.table); paintVoice(); }
     if (p.table_show) showPic(p.table_show);
     if (p.table_spoken) { const s = p.table_spoken; story.reveal(s.id, s.failed || s.done ? Infinity : s.part); voiceSpoken(s); }

@@ -13,7 +13,13 @@ Rules enforced on the SERVER (so a tablet cannot cheat):
   * players move only their own hero (when the tablet is bound with ?char=)
     and only on that hero's turn when an initiative order is running;
     each turn gives `speed` feet (x2 after the DM grants a Dash).
-  * Undo puts the hero back where the turn started, with full movement.
+  * each turn also has one action, one bonus action and one reaction; a
+    player chooses them on their screen (Dash doubles movement) and ends the
+    turn with End turn, which drops movement to zero until the next turn.
+  * Undo takes back the last step of the turn (a move or a choice) until the
+    turn is ended.
+  * cover is worked out from the map (walls, trees, props, other creatures,
+    heights) when an attack is chosen, and handed to the DM as fact.
   * the DM (bmap.py with the LAN token) moves enemies — the same rules apply
     unless the DM passes force.
 """
@@ -33,6 +39,8 @@ from flask import Response, jsonify, render_template, request, send_from_directo
 
 # ── terrain ──────────────────────────────────────────────────────────────────
 # cost: feet per square to ENTER (None = cannot enter)
+# cover: what the square gives a creature behind it — "half", "three_quarters" or "total"
+# height: how tall what stands on it is, in feet (None = reaches the sky: walls)
 TERRAIN = {
     "grass":  {"cost": 5,    "color": "#4f7a3a"},
     "floor":  {"cost": 5,    "color": "#8a7356"},
@@ -46,18 +54,42 @@ TERRAIN = {
     "bush":   {"cost": 10,   "color": "#2f5a2a"},
     "rubble": {"cost": 10,   "color": "#6b6258"},
     "deep":   {"cost": None, "color": "#1d4466"},
-    "wall":   {"cost": None, "color": "#2b2520"},
-    "tree":   {"cost": None, "color": "#1f3d1a"},
-    "void":   {"cost": None, "color": "#000000"},
-    "door":   {"cost": 5,    "color": "#6b4423"},    # closed: blocks sight; walking in opens it (and stops you there)
+    "wall":   {"cost": None, "color": "#2b2520", "cover": "total", "height": None},
+    "tree":   {"cost": None, "color": "#1f3d1a", "cover": "three_quarters", "height": 30},
+    "void":   {"cost": None, "color": "#000000", "cover": "total", "height": None},
+    "door":   {"cost": 5,    "color": "#6b4423", "cover": "total", "height": None},   # closed: blocks sight; walking in opens it
     "opendoor": {"cost": 5,  "color": "#8a7356"},
+    "lowwall": {"cost": 10,  "color": "#5d5850", "cover": "half", "height": 3},     # a waist-high wall you can climb over
 }
+
+# Props stand on a square and bring their rules with them, so a map (or the DM) only names them.
+# Later the prop kit's 3D models use the same names.
+PROPS = {
+    "barrel":  {"cover": "half",           "cost": 10,   "height": 4},
+    "crate":   {"cover": "half",           "cost": 10,   "height": 4},
+    "table":   {"cover": "half",           "cost": 10,   "height": 3},
+    "fence":   {"cover": "half",           "cost": 10,   "height": 4},
+    "lowwall": {"cover": "half",           "cost": 10,   "height": 3},
+    "sacks":   {"cover": "half",           "cost": 10,   "height": 3},
+    "cart":    {"cover": "three_quarters", "cost": None, "height": 5},
+    "rock":    {"cover": "three_quarters", "cost": None, "height": 5},
+    "statue":  {"cover": "three_quarters", "cost": None, "height": 8},
+    "pillar":  {"cover": "three_quarters", "cost": None, "height": 15},
+    "bookcase": {"cover": "total",         "cost": None, "height": 7},
+    "campfire": {"cover": None,            "cost": 10,   "height": 1},
+    "brazier": {"cover": None,             "cost": None, "height": 4},
+}
+COVER_LEVELS = (None, "half", "three_quarters", "total")
+COVER_AC = {"half": 2, "three_quarters": 5}
+COVER_WORDS = {"half": "half cover", "three_quarters": "three-quarters cover", "total": "total cover"}
+CREATURE_HEIGHT = 6                                   # a creature in the way gives half cover (PHB) up to this high
+ACTION_SLOTS = ("action", "bonus", "reaction")
 MOODS = ("day", "dusk", "night", "snow", "fog")
 DEFAULT_LEGEND = {
     ".": "grass", "_": "floor", "=": "wood", ":": "stone", ",": "street",
     "s": "sand", "m": "mud", "~": "water", "^": "roof", "*": "bush",
     "r": "rubble", "D": "deep", "#": "wall", "T": "tree", " ": "void",
-    "+": "door", "/": "opendoor",
+    "+": "door", "/": "opendoor", "w": "lowwall",
 }
 COLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -149,8 +181,31 @@ class Battlemap:
         m["grid"][y] = row[:x] + ch + row[x + 1:]
         return True
 
+    def prop_at(self, x: int, y: int) -> Optional[dict]:
+        m = self.s["map"]
+        if not m:
+            return None
+        for p in m.get("props") or []:
+            if p["x"] == x and p["y"] == y:
+                return p
+        return None
+
+    def ground(self, x: int, y: int) -> int:
+        """Height of the ground on a square, in feet (map "heights": one digit per square, 5 ft a step)."""
+        m = self.s["map"]
+        hs = (m or {}).get("heights") or []
+        if not (0 <= y < len(hs)) or not (0 <= x < len(hs[y])):
+            return 0
+        ch = hs[y][x]
+        return int(ch) * 5 if ch.isdigit() else 0
+
     def enter_cost(self, x: int, y: int) -> Optional[int]:
-        return TERRAIN.get(self.terrain_at(x, y), TERRAIN["grass"])["cost"]
+        c = TERRAIN.get(self.terrain_at(x, y), TERRAIN["grass"])["cost"]
+        p = self.prop_at(x, y)
+        if c is not None and p:
+            pc = PROPS.get(p["kind"], {}).get("cost", 5)
+            c = None if pc is None else max(c, pc)
+        return c
 
     def turn_key(self) -> tuple[str, Optional[str], Optional[int]]:
         cur, rnd = self.get_turn()
@@ -170,14 +225,30 @@ class Battlemap:
         key, _, _ = self.turn_key()
         rec = self.s["turns"].get(t["id"])
         if not rec or rec.get("key") != key:
-            rec = {"key": key, "start": [t["x"], t["y"]], "spent": 0, "dash": False}
+            rec = {"key": key, "start": [t["x"], t["y"]], "spent": 0, "dash": False,
+                   "action": None, "bonus": None, "reaction": None, "ended": False, "steps": []}
             self.s["turns"][t["id"]] = rec
+        for k, v in (("steps", []), ("action", None), ("bonus", None), ("reaction", None), ("ended", False)):
+            rec.setdefault(k, v)                    # records saved before turn budgets existed
         return rec
 
     def budget(self, t: dict) -> int:
         rec = self.turn_rec(t)
+        if rec.get("ended"):
+            return 0                                # End turn: no more moving until the next turn
         speed = int(t.get("speed", 30))
         return max(0, speed * (2 if rec.get("dash") else 1) - int(rec.get("spent", 0)))
+
+    def turn_view(self, t: dict) -> dict:
+        """What a screen shows of this token's turn: movement, the three choices, and whether it is over."""
+        rec = self.turn_rec(t)
+        speed = int(t.get("speed", 30))
+        return {"speed": speed * (2 if rec.get("dash") else 1), "left": self.budget(t),
+                "action": rec.get("action"), "bonus": rec.get("bonus"), "reaction": rec.get("reaction"),
+                "ended": bool(rec.get("ended")), "steps": len(rec.get("steps") or []),
+                "disengaged": bool(rec.get("disengaged")),
+                "targets": [{"id": st["target"], "cover": (st.get("cover") or {}).get("cover")}
+                            for st in rec.get("steps") or [] if st.get("target")]}
 
     def side(self, t: dict) -> str:
         return "enemy" if t["kind"] == "enemy" else "party"
@@ -189,20 +260,44 @@ class Battlemap:
         v = self.vision()
         return {o["id"] for o in self.s["tokens"] if o.get("kind") == "enemy" and (o["x"], o["y"]) not in v["vis"]} if v else set()
 
-    def reach(self, t: dict, limit: int, ignore: frozenset = frozenset()) -> dict[tuple[int, int], int]:
+    def threats(self, t: dict, ignore: frozenset = frozenset()) -> list:
+        """Foes standing up who could take an opportunity attack at this token (each threatens 5 ft, or its reach)."""
+        return [o for o in self.s["tokens"] if o["id"] != t["id"] and not o.get("hidden") and not o.get("down")
+                and o["id"] not in ignore and self.side(o) != self.side(t)]
+
+    @staticmethod
+    def _in_reach(o: dict, x: int, y: int) -> bool:
+        r = max(1, int(o.get("reach", 5)) // 5)
+        return max(abs(o["x"] - x), abs(o["y"] - y)) <= r
+
+    def provokers(self, t: dict, path: list, ignore: frozenset = frozenset()) -> list:
+        """Names of foes this path leaves the reach of: each may take an opportunity attack (unless Disengaged)."""
+        out = []
+        for o in self.threats(t, ignore):
+            for (ax, ay), (bx, by) in zip(path, path[1:]):
+                if self._in_reach(o, ax, ay) and not self._in_reach(o, bx, by):
+                    out.append(o["name"])
+                    break
+        return out
+
+    def reach(self, t: dict, limit: int, ignore: frozenset = frozenset(), paths: Optional[dict] = None) -> dict[tuple[int, int], int]:
         """Dijkstra: every square this token can end on within `limit` feet → cost.
-        `ignore`: tokens to treat as absent (what a player's screen shows must not outline unseen foes)."""
+        Among equally short ways it takes the one that leaves foes' reach least (fewest opportunity attacks).
+        `ignore`: tokens to treat as absent (what a player's screen shows must not outline unseen foes).
+        `paths`: if given, filled with square → the squares walked to get there."""
         m = self.s["map"]
         if not m:
             return {}
         occupied = {(o["x"], o["y"]): o for o in self.s["tokens"]
                     if o["id"] != t["id"] and not o.get("hidden") and o["id"] not in ignore}
+        foes = self.threats(t, ignore)
         start = (t["x"], t["y"])
-        best = {start: 0}
-        pq = [(0, start)]
+        best = {start: (0, 0)}
+        prev: dict = {}
+        pq = [(0, 0, start)]
         while pq:
-            d, (x, y) = heapq.heappop(pq)
-            if d > best.get((x, y), 1 << 30):
+            d, pv, (x, y) = heapq.heappop(pq)
+            if (d, pv) > best.get((x, y), (1 << 30, 0)):
                 continue
             if (x, y) != start and self.terrain_at(x, y) == "door":
                 continue      # a closed door: you can step into it (and open it) but not through it in one go
@@ -220,11 +315,108 @@ class Battlemap:
                     if o and not o.get("down") and self.side(o) != self.side(t):
                         continue      # can't walk through an enemy
                     nd = d + c
-                    if nd <= limit and nd < best.get((nx, ny), 1 << 30):
-                        best[(nx, ny)] = nd
-                        heapq.heappush(pq, (nd, (nx, ny)))
-        # can't END on an occupied square
-        return {p: c for p, c in best.items() if p == start or p not in occupied}
+                    npv = pv + sum(1 for f in foes if self._in_reach(f, x, y) and not self._in_reach(f, nx, ny))
+                    if nd <= limit and (nd, npv) < best.get((nx, ny), (1 << 30, 0)):
+                        best[(nx, ny)] = (nd, npv)
+                        prev[(nx, ny)] = (x, y)
+                        heapq.heappush(pq, (nd, npv, (nx, ny)))
+        out = {p: c[0] for p, c in best.items() if p == start or p not in occupied}   # can't END on an occupied square
+        if paths is not None:
+            for p in out:
+                walk, q = [p], p
+                while q in prev:
+                    q = prev[q]
+                    walk.append(q)
+                paths[p] = walk[::-1]
+        return out
+
+    # ── cover ────────────────────────────────────────────────────────────────
+    def _obstacle(self, x: int, y: int, skip: set) -> tuple[int, Optional[int]]:
+        """(cover level 0-3, top of it in feet; None = no top) of whatever is on a square."""
+        best, top = 0, 0
+        tr = TERRAIN.get(self.terrain_at(x, y), {})
+        g = self.ground(x, y)
+        if tr.get("cover"):
+            best, top = COVER_LEVELS.index(tr["cover"]), (None if tr.get("height") is None else g + tr["height"])
+        p = self.prop_at(x, y)
+        if p and PROPS.get(p["kind"], {}).get("cover"):
+            lv = COVER_LEVELS.index(PROPS[p["kind"]]["cover"])
+            if lv > best:
+                best, top = lv, g + PROPS[p["kind"]]["height"]
+        if not best:
+            for o in self.s["tokens"]:
+                if o["x"] == x and o["y"] == y and o["id"] not in skip and not o.get("hidden") and not o.get("down"):
+                    best, top = 1, g + CREATURE_HEIGHT
+        return best, top
+
+    def cover(self, a: dict, b: dict) -> dict:
+        """Cover the target `b` has against an attack from `a`, as the DMG's grid rule: from the attacker's best
+        corner, draw lines to the target square's four corners; walls blocking 1-2 lines give half cover, 3 give
+        three-quarters, all 4 total. Anything lower (a barrel, a creature) gives its own cover, unless the line
+        passes over it (heights: a hero on a balcony shoots over the barrel)."""
+        skip = {a["id"], b["id"]}
+        za, zb = self.ground(a["x"], a["y"]), self.ground(b["x"], b["y"])
+        eye, aim = za + 5, zb + 3
+        e = 0.08
+        corners = lambda x, y: [(x + e, y + e), (x + 1 - e, y + e), (x + e, y + 1 - e), (x + 1 - e, y + 1 - e)]
+        cache: dict = {}
+        best_lv, best_why = 4, ""
+        for ax, ay in corners(a["x"], a["y"]):
+            walls, objs, why = 0, [], set()
+            for bx, by in corners(b["x"], b["y"]):
+                n = int(max(abs(bx - ax), abs(by - ay)) * 6) + 2
+                wall_hit, obj = False, 0
+                for i in range(1, n):
+                    f = i / n
+                    cx, cy = int(ax + (bx - ax) * f), int(ay + (by - ay) * f)
+                    if (cx, cy) in ((a["x"], a["y"]), (b["x"], b["y"])):
+                        continue
+                    if (cx, cy) not in cache:
+                        cache[(cx, cy)] = self._obstacle(cx, cy, skip)
+                    lv, top = cache[(cx, cy)]
+                    h = eye * (1 - f) + aim * f
+                    if self.ground(cx, cy) > h:                     # the ground itself rises in the way: a cliff edge
+                        lv, top = 3, None
+                    if not lv or (top is not None and top <= h):
+                        continue
+                    if lv == 3:
+                        wall_hit = True
+                        why.add("wall")
+                        break
+                    if lv > obj:
+                        obj = lv
+                    why.add(self._what(cx, cy, skip))
+                walls += wall_hit
+                objs.append(0 if wall_hit else obj)
+            lv = {0: 0, 1: 1, 2: 1, 3: 2, 4: 3}[walls]
+            if walls < 4 and objs:
+                tq = sum(1 for o in objs if o >= 2)
+                lv = max(lv, 2 if tq >= 3 else (1 if any(objs) else 0))
+            if lv < best_lv:
+                best_lv, best_why = lv, ", ".join(sorted(why)) if lv else ""
+        name = COVER_LEVELS[best_lv]
+        dx, dy = abs(a["x"] - b["x"]), abs(a["y"] - b["y"])
+        return {"cover": name, "ac": COVER_AC.get(name, 0), "by": best_why,
+                "feet": max(dx, dy) * 5, "above": za - zb}
+
+    def _what(self, x: int, y: int, skip: set) -> str:
+        p = self.prop_at(x, y)
+        if p:
+            return p["kind"]
+        for o in self.s["tokens"]:
+            if o["x"] == x and o["y"] == y and o["id"] not in skip:
+                return o["name"]
+        return self.terrain_at(x, y)
+
+    @staticmethod
+    def cover_words(c: dict) -> str:
+        bits = []
+        if c.get("cover"):
+            bits.append(COVER_WORDS[c["cover"]] + (f" +{c['ac']} AC" if c.get("ac") else "") + (f" from {c['by']}" if c.get("by") else ""))
+        if c.get("above"):
+            bits.append(f"{abs(c['above'])} ft {'above' if c['above'] > 0 else 'below'} the target")
+        bits.append(f"{c['feet']} ft away")
+        return ", ".join(bits)
 
     # ── public snapshot ──────────────────────────────────────────────────────
     def snapshot(self) -> dict:
@@ -239,9 +431,14 @@ class Battlemap:
                 d["cell"] = cell_name(t["x"], t["y"])
                 d["left"] = self.budget(t)
                 d["dash"] = bool(self.turn_rec(t).get("dash"))
+                d["z"] = self.ground(t["x"], t["y"])
+                if t["kind"] in ("pc", "ally"):
+                    d["turn"] = self.turn_view(t)
                 toks.append(d)
             m = self.s["map"]
-            return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks, "style": self.style(),
+            ct = self.token(cur) if cur else None
+            plan = self.plan_text(ct) if ct and ct.get("kind") in ("pc", "ally") else []
+            return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks, "style": self.style(), "plan": plan,
                     "turn": cur, "round": rnd, "rev": self.s["rev"],
                     "log": self.s["log"][-6:]}
 
@@ -338,6 +535,7 @@ class Battlemap:
         hidden = [t for t in snap["tokens"] if t.get("kind") == "enemy" and (t["x"], t["y"]) not in v["vis"]]
         out = dict(snap)
         out["tokens"] = [t for t in snap["tokens"] if t not in hidden]
+        out["plan"] = [p for p in snap.get("plan") or [] if not any(n in p.lower() for n in [t["name"].lower() for t in hidden])]
         names = [t["name"].lower() for t in hidden]
         out["log"] = [ln for ln in snap.get("log") or [] if not any(n in ln.lower() for n in names)]
         if snap.get("turn") and str(snap["turn"]).lower() in names:
@@ -373,6 +571,8 @@ class Battlemap:
             if t.get("down") and not force:
                 return False, f"{t['name']} is down and can't move."
             rec = self.turn_rec(t)
+            if rec.get("ended") and not force:
+                return False, f"{t['name']}'s turn is over: no more moving until the next turn."
             left = self.budget(t)
             if force:
                 cost = 0
@@ -381,7 +581,8 @@ class Battlemap:
                 if self.enter_cost(x, y) is None or occ:
                     return False, f"{cell_name(x, y)} is blocked or taken."
             else:
-                r = self.reach(t, left)
+                paths: dict = {}
+                r = self.reach(t, left, paths=paths)
                 if (x, y) not in r and who == "player":
                     unseen = frozenset(self.unseen_ids())
                     if unseen and (x, y) in self.reach(t, left, unseen):
@@ -393,13 +594,23 @@ class Battlemap:
                                        f"{t['name']} has {left} ft left.")
                     return False, f"{t['name']} can't get to {cell_name(x, y)} (blocked or taken)."
                 cost = r[(x, y)]
+            provoked = []
+            if not force and not rec.get("disengaged"):
+                provoked = self.provokers(t, paths.get((x, y)) or [(t["x"], t["y"]), (x, y)])
             frm = cell_name(t["x"], t["y"])
+            step = {"t": "move", "from": [t["x"], t["y"]], "to": [x, y], "cost": cost, "provoked": provoked}
             t["x"], t["y"] = x, y
             rec["spent"] = int(rec.get("spent", 0)) + cost
             left = self.budget(t)
             note = f"{t['name']} {frm}→{cell_name(x, y)}" + (f" ({cost} ft, {left} left)" if not force else " (DM)")
             if self.terrain_at(x, y) == "door" and self.set_door(x, y, True):
                 note += ", opens the door"
+                step["door"] = [x, y]
+            if provoked:
+                note += " — provokes an opportunity attack from " + " and ".join(provoked)
+            step["text"] = f"Move {frm}→{cell_name(x, y)}, {cost} ft" + (", opens the door" if step.get("door") else "") + \
+                (" — provokes an opportunity attack from " + " and ".join(provoked) if provoked else "")
+            rec["steps"].append(step)
             self._changed(note)
             if t["kind"] == "pc" and self.on_pc_moved:
                 try:
@@ -408,23 +619,93 @@ class Battlemap:
                     pass
             return True, note
 
+    def _tell(self, t: dict) -> None:
+        if t["kind"] == "pc" and self.on_pc_moved:
+            try:
+                self.on_pc_moved(t["name"])
+            except Exception:
+                pass
+
     def undo(self, t: dict) -> tuple[bool, str]:
+        """Take back the last step of this turn (a move or a choice). Not once the turn is ended."""
         with self.lock:
             rec = self.turn_rec(t)
-            sx, sy = rec["start"]
-            if (sx, sy) == (t["x"], t["y"]) and not rec.get("spent"):
-                return False, "Nothing to undo."
-            if any(o["x"] == sx and o["y"] == sy and o["id"] != t["id"] for o in self.s["tokens"]):
-                return False, "Someone is standing in the starting square."
-            t["x"], t["y"] = sx, sy
-            rec["spent"] = 0
-            self._changed(f"{t['name']} went back to {cell_name(sx, sy)}")
-            if t["kind"] == "pc" and self.on_pc_moved:
-                try:
-                    self.on_pc_moved(t["name"])
-                except Exception:
-                    pass
-            return True, "Back to the start of the turn."
+            if rec.get("ended"):
+                return False, "The turn is over: it can't be undone now."
+            steps = rec["steps"]
+            if not steps:
+                sx, sy = rec["start"]                # an older record with no steps: back to the start
+                if (sx, sy) == (t["x"], t["y"]) and not rec.get("spent"):
+                    return False, "Nothing to undo."
+                steps = [{"t": "move", "from": [sx, sy], "cost": int(rec.get("spent", 0)), "text": ""}]
+            st = steps[-1]
+            if st["t"] == "move":
+                sx, sy = st["from"]
+                if any(o["x"] == sx and o["y"] == sy and o["id"] != t["id"] and not o.get("hidden") for o in self.s["tokens"]):
+                    return False, "Someone is standing where you came from."
+                t["x"], t["y"] = sx, sy
+                rec["spent"] = max(0, int(rec.get("spent", 0)) - int(st.get("cost", 0)))
+                if st.get("door"):
+                    self.set_door(st["door"][0], st["door"][1], False)
+                msg = f"{t['name']} went back to {cell_name(sx, sy)}"
+            else:
+                rec[st["slot"]] = None
+                if st.get("dash"):
+                    rec["dash"] = False
+                if st.get("disengage"):
+                    rec["disengaged"] = False
+                msg = f"{t['name']} took back: {st['name']}"
+            if rec["steps"]:
+                rec["steps"].pop()
+            self._changed(msg)
+            self._tell(t)
+            return True, msg
+
+    def choose(self, t: dict, slot: str, name: str, target: Optional[dict] = None, *, who: str = "player") -> tuple[bool, str]:
+        """Spend the action, bonus action or reaction on something, maybe at a target (cover worked out now)."""
+        with self.lock:
+            rec = self.turn_rec(t)
+            if slot not in ACTION_SLOTS:
+                return False, "Pick an action, bonus action or reaction."
+            if rec.get("ended") and slot != "reaction":
+                return False, "Your turn is over."
+            if rec.get(slot):
+                return False, f"Already used your {'bonus action' if slot == 'bonus' else slot} this turn: {rec[slot]}."
+            name = re.sub(r"\s+", " ", str(name or "")).strip()[:60] or slot
+            step = {"t": "act", "slot": slot, "name": name}
+            text = name
+            if target:
+                c = self.cover(t, target)
+                if c["cover"] == "total":
+                    return False, f"{target['name']} is behind total cover: you can't target them from here."
+                step.update({"target": target["id"], "cover": c})
+                text = f"{name} → {target['name']} at {cell_name(target['x'], target['y'])} ({self.cover_words(c)})"
+            low = name.lower()
+            if low in ("dash",) or low.startswith("dash ") or low == "cunning action: dash":
+                rec["dash"] = step["dash"] = True
+            if "disengage" in low:
+                rec["disengaged"] = step["disengage"] = True
+            rec[slot] = text
+            step["text"] = ({"action": "Action", "bonus": "Bonus action", "reaction": "Reaction"}[slot]) + ": " + text
+            rec["steps"].append(step)
+            self._changed(f"{t['name']}: {step['text']}")
+            self._tell(t)
+            return True, step["text"]
+
+    def end_turn(self, t: dict) -> tuple[bool, str]:
+        with self.lock:
+            rec = self.turn_rec(t)
+            if rec.get("ended"):
+                return False, "Already ended."
+            rec["ended"] = True
+            self._changed(f"{t['name']} ends their turn")
+            self._tell(t)
+            return True, "Turn ended."
+
+    def plan_text(self, t: dict) -> list:
+        """This turn's steps in order, as the DM reads them."""
+        rec = self.turn_rec(t)
+        return [s.get("text") or "" for s in rec.get("steps") or [] if s.get("text")]
 
     def annotation(self, character: str) -> str:
         """Short note appended to a player's typed action so the DM knows where they are."""
@@ -436,9 +717,14 @@ class Battlemap:
                 return ""
             rec = self.turn_rec(t)
             here = cell_name(t["x"], t["y"])
+            plan = self.plan_text(t)
+            if plan:
+                tail = " · turn ended" if rec.get("ended") else f" · {self.budget(t)} ft left"
+                return (f" [map: turn plan, in order (cover and distances are from the map; use them): "
+                        + "; ".join(f"{i + 1}. {p}" for i, p in enumerate(plan)) + f"; now at {here}{tail}]")
             if rec.get("spent"):
                 return f" [map: moved {cell_name(*rec['start'])}→{here}, {self.budget(t)} ft left]"
-            return f" [map: at {here}]"
+            return f" [map: at {here}" + (" · turn ended" if rec.get("ended") else "") + "]"
 
     # ── DM operations ────────────────────────────────────────────────────────
     def load_map(self, mdef: dict, keep_tokens: bool = False, party: Optional[list] = None) -> None:
@@ -452,8 +738,11 @@ class Battlemap:
              "image": mdef.get("image"), "labels": mdef.get("labels") or [],
              "mood": mdef.get("mood") if mdef.get("mood") in MOODS else "day",
              "lights": [c for c in (mdef.get("lights") or []) if parse_cell(str(c))][:12],
+             "props": _props(mdef.get("props")),
+             "heights": [str(r) for r in (mdef.get("heights") or [])],
              "terrain": {k: v["color"] for k, v in TERRAIN.items()},
-             "costs": {k: v["cost"] for k, v in TERRAIN.items()}}
+             "costs": {k: v["cost"] for k, v in TERRAIN.items()},
+             "propinfo": PROPS}
         with self.lock:
             self.s["map"] = m
             self.s["seen"] = {}
@@ -495,6 +784,23 @@ class Battlemap:
             if not quiet:
                 self._changed(f"{name} placed at {cell_name(x, y)}")
             return t
+
+
+def _props(items) -> list:
+    """Map props: [{"kind": "barrel", "cell": "C4"}] or ["barrel@C4"]. Unknown kinds are kept but give no cover."""
+    out = []
+    for it in items or []:
+        if isinstance(it, str) and "@" in it:
+            kind, cell = it.split("@", 1)
+        elif isinstance(it, dict):
+            kind, cell = it.get("kind") or it.get("name") or "", it.get("cell") or ""
+        else:
+            continue
+        c = parse_cell(str(cell))
+        kind = re.sub(r"[^a-z]", "", str(kind).lower())
+        if c and kind:
+            out.append({"kind": kind, "x": c[0], "y": c[1]})
+    return out[:200]
 
 
 def _initials(name: str) -> str:
@@ -571,8 +877,8 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         resp.headers["Connection"] = "keep-alive"
         return resp
 
-    def _player_check(data):
-        """Return (token, error-response). Enforces whose hero and whose turn."""
+    def _player_check(data, off_turn_ok: bool = False):
+        """Return (token, error-response). Enforces whose hero and whose turn (a reaction may come on anyone's turn)."""
         t = bm.token(str(data.get("token", "")))
         if not t:
             return None, _err("No such token.", 404)
@@ -582,7 +888,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         if ch and ch.lower() not in ("everybody", "party", "player") and ch.lower() != t["name"].lower():
             return None, _err(f"This tablet plays {ch}, not {t['name']}.", 403)
         _, cur, _ = bm.turn_key()
-        if cur and cur.lower() != t["name"].lower():
+        if cur and cur.lower() != t["name"].lower() and not off_turn_ok:
             return None, _err(f"It's {cur}'s turn — wait for {t['name']}'s turn.", 409)
         return t, None
 
@@ -612,6 +918,81 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 return _err("Bad square.")
             ok, msg = bm.move(t, x, y, who="player")
         return (jsonify({"ok": True, "msg": msg}) if ok else _err(msg, 409))
+
+    @app.route("/map/path")
+    def bm_path():
+        """The way a hero would walk to a square, its cost, and who it would provoke (for the drag preview)."""
+        with bm.lock:
+            t = bm.token(request.args.get("token", ""))
+            if not t:
+                return _err("No such token.", 404)
+            try:
+                x, y = int(request.args["x"]), int(request.args["y"])
+            except Exception:
+                return _err("Bad square.")
+            hide = frozenset(bm.unseen_ids()) if request.headers.get("X-DND-Gateway") == "1" else frozenset()
+            paths: dict = {}
+            r = bm.reach(t, bm.budget(t), hide, paths=paths)
+            if (x, y) not in r:
+                return jsonify({"ok": False, "error": "Out of reach."})
+            prov = [] if bm.turn_rec(t).get("disengaged") else bm.provokers(t, paths[(x, y)], hide)
+            return jsonify({"ok": True, "cost": r[(x, y)], "path": paths[(x, y)], "provokes": prov})
+
+    @app.route("/map/targets")
+    def bm_targets():
+        """Everyone a hero could aim at, with distance, cover and height (only those the party can see)."""
+        with bm.lock:
+            t = bm.token(request.args.get("token", ""))
+            if not t:
+                return _err("No such token.", 404)
+            try:
+                rng = int(request.args.get("range") or 5)
+                far = int(request.args.get("long") or 0)
+            except ValueError:
+                return _err("Bad range.")
+            hide = bm.unseen_ids() if request.headers.get("X-DND-Gateway") == "1" else set()
+            out = []
+            for o in bm.s["tokens"]:
+                if o["id"] == t["id"] or o.get("hidden") or o["id"] in hide:
+                    continue
+                c = bm.cover(t, o)
+                d = c["feet"]
+                out.append({"id": o["id"], "name": o["name"], "kind": o["kind"], "x": o["x"], "y": o["y"],
+                            "feet": d, "cover": c["cover"], "ac": c["ac"], "by": c["by"], "above": c["above"],
+                            "ok": d <= rng and c["cover"] != "total", "long": rng < d <= far and c["cover"] != "total"})
+            return jsonify({"ok": True, "targets": out})
+
+    @app.route("/map/act", methods=["POST"])
+    def bm_act():
+        if not token_ok():
+            return "Forbidden", 403
+        data = request.get_json(force=True, silent=True) or {}
+        slot = str(data.get("slot", ""))
+        with bm.lock:
+            t, err = _player_check(data, off_turn_ok=(slot == "reaction"))
+            if err:
+                return err
+            tg = None
+            if data.get("target"):
+                tg = bm.token(str(data["target"]))
+                hide = bm.unseen_ids() if request.headers.get("X-DND-Gateway") == "1" else set()
+                if not tg or tg.get("hidden") or tg["id"] in hide:
+                    return _err("Can't see that target.", 404)
+            ok, msg = bm.choose(t, slot, str(data.get("name", "")), tg)
+        return (jsonify({"ok": True, "msg": msg}) if ok else _err(msg, 409))
+
+    @app.route("/map/endturn", methods=["POST"])
+    def bm_endturn():
+        if not token_ok():
+            return "Forbidden", 403
+        data = request.get_json(force=True, silent=True) or {}
+        with bm.lock:
+            t, err = _player_check(data)
+            if err:
+                return err
+            ok, msg = bm.end_turn(t)
+            plan = bm.plan_text(t)
+        return (jsonify({"ok": True, "msg": msg, "plan": plan}) if ok else _err(msg, 409))
 
     @app.route("/map/undo", methods=["POST"])
     def bm_undo():
@@ -666,6 +1047,31 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 t = bm.place(d["name"], c[0], c[1], kind=side.get(str(d["name"]).lower()) or d.get("kind", "enemy"),
                              speed=d.get("speed"), label=d.get("label"))
                 return jsonify({"ok": True, "msg": f"{t['name']} ({t['label']}) at {cell_name(t['x'], t['y'])}"})
+            if op == "prop":
+                c = parse_cell(d.get("cell", ""))
+                if not c or not bm.s.get("map"):
+                    return _err("Bad cell (use like C4), or no map.")
+                kind = re.sub(r"[^a-z]", "", str(d.get("kind", "")).lower())
+                props = [p for p in bm.s["map"].setdefault("props", []) if (p["x"], p["y"]) != c]
+                if kind and kind != "none":
+                    props.append({"kind": kind, "x": c[0], "y": c[1]})
+                bm.s["map"]["props"] = props
+                bm._changed()
+                info = PROPS.get(kind)
+                return jsonify({"ok": True, "msg": (f"{kind} at {cell_name(*c)}" + (f" ({info['cover'] or 'no'} cover)" if info else " (unknown prop: no rules)"))
+                                if kind and kind != "none" else f"Cleared {cell_name(*c)}."})
+            if op == "cover":
+                a, b = bm.token(d.get("name", "")), bm.token(d.get("target", ""))
+                if not a or not b:
+                    return _err("Name two tokens.", 404)
+                c = bm.cover(a, b)
+                return jsonify({"ok": True, "msg": f"{b['name']} vs {a['name']}: " + (bm.cover_words(c) if c["cover"] or c["above"] else "no cover, " + f"{c['feet']} ft away"), **c})
+            if op == "endturn":
+                t = bm.token(d.get("name", ""))
+                if not t:
+                    return _err(f"No token called {d.get('name')!r}.", 404)
+                ok, msg = bm.end_turn(t)
+                return (jsonify({"ok": True, "msg": msg}) if ok else _err(msg, 409))
             if op == "door":
                 c = parse_cell(d.get("cell", ""))
                 if not c:

@@ -1499,6 +1499,33 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         except OSError as e:
             print("  (table: could not tell the DM:", e, ")")
 
+    @app.route("/player-input/inspiration", methods=["POST"])
+    def tb_inspiration():
+        """2014 rules: a hero spends Inspiration before a d20 roll to roll it with advantage. Spent here, before the
+        roll, so it can't be kept after seeing the dice; the DM is told."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        b = body()
+        name = str(b.get("character", ""))[:48]
+        label = re.sub(r"[`\\$]", "", str(b.get("label", ""))[:60]).strip()
+        p = next((x for x in (get_stats() or {}).get("players", []) if str(x.get("name", "")).lower() == name.lower()), None)
+        if not p:
+            return bad("No such hero.", 404)
+        if not p.get("inspiration"):
+            return bad(f"{p['name']} has no inspiration to spend.", 409)
+        try:
+            r = app.test_client().post("/stats", json={"players": [{"name": p["name"], "inspiration": False}]},
+                                       headers={"X-DND-Token": lan_token})
+            if r.status_code >= 300:
+                return bad("Could not spend it.", 500)
+        except Exception as e:
+            return bad(f"Could not spend it ({e}).", 500)
+        app.config.setdefault("DND_INSPIRED", {})[p["name"].lower()] = time.time()   # the next d20 roll gets advantage
+        cancel = " It cancels the roll's disadvantage, so it is a straight roll." if b.get("cancels") else ""
+        queue_dm(f"(Table console) {p['name']} spent Inspiration for advantage on the next roll"
+                 + (f" ({label})" if label else "") + "." + cancel + " It is used up (already cleared on the display).")
+        return jsonify({"ok": True})
+
     @app.route("/game/hello", methods=["POST"])
     def tb_hello():
         if not token_ok():

@@ -35,7 +35,10 @@ sub(APP, ('host = "0.0.0.0" if _LAN_MODE else "localhost"', 'host = "127.0.0.1" 
 sub(APP, ('    if not _gate_ok:\n        return jsonify({"error": "no roll requested"}), 409\n',
           '    if not _gate_ok:\n        return jsonify({"error": "no roll requested"}), 409\n'
           '    _asked = (_pe or _ar or {}).get("meta") or {}   # DND-CLOUD\n'
-          '    spec, modifier, adv = _asked.get("spec", spec), _asked.get("modifier", modifier), _asked.get("advantage", adv)\n'),
+          '    spec, modifier, adv = _asked.get("spec", spec), _asked.get("modifier", modifier), _asked.get("advantage", adv)\n'
+          '    _insp = app.config.setdefault("DND_INSPIRED", {}).pop(character.lower(), 0)   # DND-CLOUD: Inspiration spent first\n'
+          '    if _insp and _time.time() - _insp < 900 and spec == "1d20":\n'
+          '        adv = {"disadvantage": "normal", "normal": "advantage"}.get(adv, adv)\n'),
     ('    _gate_ok = False\n    if req_id:', '    _gate_ok, _pe, _ar = False, None, None\n    if req_id:'),
     ('_DNDMODS_ANY_ROLLS[request_id] = {"t": _time.time(), "rolled": set()}',
      '_DNDMODS_ANY_ROLLS[request_id] = {"t": _time.time(), "rolled": set(), "meta": {"spec": spec, "modifier": modifier, "advantage": adv}}'))

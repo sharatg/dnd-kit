@@ -27,18 +27,20 @@ COOKIE = "__Host-dnd" if SECURE else "dnd"          # a player's sign-in; a TV h
 COOKIES = {"player": COOKIE, "tv": COOKIE + "-tv"}
 
 PAGES = {"/": None, "/join": None, "/play": "player", "/tv": "tv", "/map": None}
-GETS = {"/game", "/portraits", "/map/state", "/map/reach", "/srd-lookup", "/srd-spells", "/favicon.ico"}
+GETS = {"/game", "/portraits", "/map/state", "/map/reach", "/map/path", "/map/targets", "/srd-lookup", "/srd-spells", "/favicon.ico"}
 GET_RE = re.compile(r"/(?:portrait|scene|audio/sfx|map/img|map/three|icons)/[^/\\]{1,120}")
 STREAMS = {"/stream", "/map/stream"}
 POSTS = {
     "player": {"/game/join", "/game/hello", "/game/bye", "/player-input/stage", "/player-input/ready",
-               "/player-input/unstage", "/player-input/dice", "/map/move", "/map/undo", "/hear/start", "/me/photo", "/me/photo/delete",
+               "/player-input/unstage", "/player-input/dice", "/player-input/inspiration", "/map/move", "/map/undo",
+               "/map/act", "/map/endturn", "/hear/start", "/me/photo", "/me/photo/delete",
                "/tts"},          # the narrator on a player's own screen: story lines only, made once and shared
     "tv": {"/game/join", "/game/hello", "/game/bye", "/game/spoken", "/tts"},
 }
 HEAR_RE = re.compile(r"/hear/(audio|stop)/([0-9a-f]{16})")
 HERO_POSTS = {"/player-input/stage", "/player-input/ready", "/player-input/unstage", "/player-input/dice",
-              "/map/move", "/map/undo"}
+              "/player-input/inspiration", "/map/move", "/map/undo", "/map/act", "/map/endturn"}
+MAP_HERO_POSTS = ("/map/move", "/map/undo", "/map/act", "/map/endturn")
 # What a screen may see on the live feed. Anything new is hidden until it is added here.
 FEED = {"text", "action", "player", "npc", "dice", "scene", "sfx", "replay_batch", "clear", "stats", "table", "table_spoken",
         "table_cmd", "table_show", "table_host", "dice_request", "dice_request_cancelled", "dice_pending", "staged_inputs",
@@ -113,7 +115,7 @@ def wanted(req):
     p, hint = req.path, req.headers.get("X-DND-As") or req.query.get("as", "")
     if p in ("/tv", "/tts", "/game/spoken"):
         return "tv"
-    if p == "/play" or p.startswith(("/me/", "/player-input/", "/hear/")) or p in ("/map/move", "/map/undo"):
+    if p == "/play" or p.startswith(("/me/", "/player-input/", "/hear/")) or p in MAP_HERO_POSTS:
         return "player"
     if p == "/stream":
         return "player" if "character" in req.query else "tv"
@@ -304,6 +306,8 @@ async def everything(req):
             q = "&".join(f"{k}={quote(v[:80], safe='')}" for k, v in req.query.items() if k in ("name", "level", "type"))
         elif path == "/map/reach":
             q = "token=" + quote(req.query.get("token", "")[:80], safe="")
+        elif path in ("/map/path", "/map/targets"):
+            q = "&".join(f"{k}={quote(v[:80], safe='')}" for k, v in req.query.items() if k in ("token", "x", "y", "range", "long"))
         elif path.startswith("/map/img/"):          # only the map on the table right now
             async with req.app["http"].get(TABLE + "/map/state", headers={"Host": TABLE_HOST}) as r:
                 if path[9:] not in json.dumps((await r.json()).get("map"), ensure_ascii=False):

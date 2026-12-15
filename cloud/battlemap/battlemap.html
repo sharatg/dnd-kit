@@ -20,7 +20,53 @@
   .btn { font:inherit; font-size:16px; padding:7px 12px; border-radius:10px; border:2px solid #8a6a32;
     background:#3b2c18; color:var(--ink); cursor:pointer; }
   .btn:active { background:#5a4424; }
-  #board { flex:1 1 auto; position:relative; min-height:120px; overflow:hidden; background:#0d0a07; }
+  #main { flex:1 1 auto; display:flex; min-height:0; }
+  #board { flex:1 1 auto; position:relative; min-height:120px; min-width:0; overflow:hidden; background:#0d0a07; }
+  /* the tactical panel: this hero's turn, built up step by step */
+  #side { flex:0 0 300px; display:flex; flex-direction:column; min-height:0; background:#1d1610; border-left:2px solid #5a4424;
+    font-family: -apple-system, "Segoe UI", Arial, sans-serif; font-size:15px; }
+  #side[hidden] { display:none; }
+  #side .hd { padding:10px 12px 6px; border-bottom:1px solid #4a3820; }
+  #side .who { font: bold 19px Georgia, serif; color:var(--gold); }
+  #side .when { font-size:14px; color:#bfa878; margin-top:2px; }
+  #side .when.mine { color:#ffd75e; font-weight:bold; }
+  .budget { display:flex; flex-direction:column; gap:7px; padding:8px 12px 10px; border-bottom:1px solid #4a3820; }
+  .pips { display:flex; flex-wrap:wrap; gap:3px; align-items:center; }
+  .pips i { width:12px; height:12px; border-radius:3px; background:#3fbf62; box-shadow: inset 0 -2px 0 rgba(0,0,0,.25); }
+  .pips i.gone { background:#3a3128; box-shadow:none; }
+  .pips b { margin-left:6px; font-size:13px; color:#cfe9d4; font-weight:600; }
+  .slots { display:flex; gap:6px; }
+  .slot { flex:1; text-align:center; padding:5px 2px; border-radius:9px; border:2px solid #e2b955; background:#3b2c18; color:#f8e7b8; font-size:12px; font-weight:700; letter-spacing:.03em; }
+  .slot.used { border-color:#4a3e30; background:#241b12; color:#776650; }
+  .slot.bonus { border-color:#d88b3a; } .slot.reaction { border-color:#8a7ad8; }
+  .slot.used.bonus, .slot.used.reaction { border-color:#4a3e30; }
+  #side .body { flex:1 1 auto; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:6px 10px 10px; min-height:0; }
+  #side h4 { margin:12px 2px 5px; font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:#c9a24a; }
+  #side h4 small { letter-spacing:0; text-transform:none; color:#8f7a55; font-weight:normal; }
+  .opt { display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; min-height:44px; margin:0 0 5px; padding:7px 10px;
+    border-radius:10px; border:1px solid #6b5530; background:#2a1f12; color:#f1dfae; font:inherit; text-align:left; cursor:pointer; }
+  .opt:active { background:#4a3820; }
+  .opt small { color:#bfa878; font-size:12px; white-space:nowrap; }
+  .opt.on { border-color:#ffd75e; background:#4a3a14; }
+  .opt[disabled] { opacity:.38; cursor:default; }
+  .opt .tag { font-size:11px; padding:1px 6px; border-radius:6px; margin-left:4px; vertical-align:1px; }
+  .tag.b { background:#5a3510; color:#ffc988; } .tag.r { background:#33285a; color:#cbbcff; }
+  .plan { margin:0; padding:0 0 0 20px; color:#efe2bf; font-size:14px; }
+  .plan li { margin:3px 0; line-height:1.35; }
+  .plan li.oa { color:#ffb19d; }
+  .plan:empty::before { content:'Nothing yet. Move, act, move again, in any order.'; color:#8f7a55; margin-left:-20px; }
+  #side .ft { display:flex; gap:8px; padding:8px 10px 10px; border-top:1px solid #4a3820; }
+  #side .ft .btn { flex:1; min-height:50px; font-size:16px; }
+  #endturn { background:#7a2318 !important; border-color:#e0705c !important; color:#fff !important; font-weight:bold; }
+  #endturn[disabled], #sideundo[disabled] { opacity:.4; }
+  #aim { position:absolute; left:50%; top:10px; transform:translateX(-50%); max-width:80%; display:flex; gap:10px; align-items:center;
+    background:rgba(20,14,8,.94); border:2px solid #ffd75e; border-radius:12px; padding:6px 8px 6px 14px; font-size:17px; z-index:3; }
+  #aim[hidden] { display:none; }
+  #aim .btn { padding:5px 10px; }
+  @media (max-width: 720px) {
+    #main { flex-direction:column; }
+    #side { flex:0 0 auto; max-height:46%; border-left:0; border-top:2px solid #5a4424; }
+  }
   #svg { position:absolute; top:0; left:0; display:block; touch-action:none; cursor:grab; }
   #paint { position:absolute; top:0; left:0; display:block; pointer-events:none; }
   #paint[hidden] { display:none; }
@@ -53,12 +99,21 @@
     <button class="btn" id="back" hidden>✕ Back</button>
   </div>
   <div id="log"></div>
+  <div id="main">
   <div id="board">
     <canvas id="paint" hidden></canvas>
     <svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
     <div id="zoom"><button class="btn" id="zin" aria-label="Zoom in">+</button><button class="btn" id="zout" aria-label="Zoom out">−</button><button class="btn" id="zfit" aria-label="Show the whole map">⤢</button><button class="btn" id="ruler" aria-label="Measure a distance" aria-pressed="false">📏</button></div>
     <div id="empty">Loading the map…</div>
+    <div id="aim" hidden><span id="aimtxt"></span><button class="btn" id="aimx">✕ Cancel</button></div>
     <div id="toast"></div>
+  </div>
+  <aside id="side" hidden aria-label="Your turn">
+    <div class="hd"><div class="who" id="sidewho"></div><div class="when" id="sidewhen"></div></div>
+    <div class="budget" id="sidebudget"></div>
+    <div class="body" id="sidebody"></div>
+    <div class="ft"><button class="btn" id="sideundo">↩ Undo</button><button class="btn" id="endturn">End turn</button></div>
+  </aside>
   </div>
 </div>
 <script>
@@ -88,6 +143,10 @@
   var layerFog = null;
   var measuring = false, ruler = null;                    // ruler mode; the line being shown: {a:[x,y], b:[x,y]}
   var FT = 5;                                             // feet per square
+  var hero = null;                                        // this screen's hero sheet (sent by the play page)
+  var aiming = null;                                      // picking a target: {slot, name, range, long, ally, targets}
+  var pathInfo = { key: '', data: null };                 // the drag preview: the way there and who it provokes
+  var srdSpells = null;
 
   function el(tag, attrs, parent) {
     var e = document.createElementNS(NS, tag);
@@ -123,6 +182,7 @@
     if (VIEW_ONLY || !t || t.kind !== 'pc' || t.down) return false;
     if (CHAR && lc(t.name) !== lc(CHAR)) return false;
     if (S.turn && lc(S.turn) !== lc(t.name)) return false;
+    if (t.turn && t.turn.ended) return false;              // End turn: the piece is put down until the next turn
     return true;
   }
   function tellParent() {
@@ -402,11 +462,32 @@
         'font-family': 'Arial, sans-serif' }, g).textContent = t.label;
     }
     if (t.down) el('path', { d: 'M-24 -24 L24 24 M24 -24 L-24 24', stroke: '#200', 'stroke-width': 7 }, g);
+    var tg = aiming && aiming.targets && aiming.targets.find(function (o) { return o.id === t.id; });
+    if (tg) {
+      var okc = tg.ok ? '#6dff8f' : tg.long ? '#ffb347' : '#777';
+      el('circle', { r: 47, fill: 'none', stroke: okc, 'stroke-width': 6, 'stroke-dasharray': tg.ok || tg.long ? '' : '8 8' }, g);
+      if (tg.ok || tg.long) el('circle', { r: 47, fill: 'none', stroke: okc, 'stroke-width': 3, opacity: .5, class: 'turnring' }, g);
+      shield(g, tg.cover);
+      el('text', { y: -54, 'font-size': 20, 'font-weight': 'bold', fill: '#fff', 'text-anchor': 'middle', stroke: '#000', 'stroke-width': 5,
+        'paint-order': 'stroke', 'font-family': 'Arial, sans-serif' }, g).textContent = tg.feet + ' ft' + (tg.above ? (tg.above > 0 ? ' ↓' : ' ↑') : '');
+    } else if (!aiming) {
+      var me = S.tokens.find(function (o) { return o.turn && S.turn && lc(o.name) === lc(S.turn); });
+      var pick = me && (me.turn.targets || []).find(function (o) { return o.id === t.id; });
+      if (pick) { el('circle', { r: 46, fill: 'none', stroke: '#ff6b5e', 'stroke-width': 4, 'stroke-dasharray': '6 6' }, g); shield(g, pick.cover); }
+    }
     if (t.kind === 'pc' || t.kind === 'ally') {
       el('text', { y: 64, 'font-size': 22, 'font-weight': 'bold', fill: t.kind === 'pc' ? '#eaffea' : '#e6efff', 'text-anchor': 'middle',
         stroke: '#000', 'stroke-width': 5, 'paint-order': 'stroke', 'font-family': 'Arial, sans-serif' }, g).textContent = t.name.split(' ')[0];
     }
     return g;
+  }
+  // cover on a token: a shield with ½ or ¾ (the DMG's +2 / +5 AC)
+  function shield(g, cover) {
+    if (!cover || cover === 'total') return;
+    var s = el('g', { transform: 'translate(-34 -34)' }, g);
+    el('path', { d: 'M0 -17 L15 -11 V2 C15 11 8 17 0 21 C-8 17 -15 11 -15 2 V-11 Z', fill: cover === 'half' ? '#3a7bd5' : '#7b4fd5', stroke: '#fff', 'stroke-width': 3 }, s);
+    el('text', { y: 7, 'font-size': 17, 'font-weight': 'bold', fill: '#fff', 'text-anchor': 'middle', 'font-family': 'Arial, sans-serif' }, s)
+      .textContent = cover === 'half' ? '½' : '¾';
   }
   function drawTokens() {
     while (layerTok.firstChild) layerTok.removeChild(layerTok.firstChild);
@@ -450,7 +531,8 @@
       else if (mine.some(canControl)) txt += ' — drag your hero to move';
     }
     document.getElementById('turn').innerHTML = txt;
-    document.getElementById('undo').hidden = !(sel && canControl(sel));
+    document.getElementById('undo').hidden = !(sel && canControl(sel)) || !document.getElementById('side').hidden;
+    renderSide();
     document.getElementById('log').textContent = (S.log || []).slice(-3).join('   ·   ');
   }
 
@@ -478,7 +560,9 @@
       busy = false;
       if (!j.ok) { t.x = ox; t.y = oy; render(); toast(j.error || 'Can’t move there.'); if (sel) loadReach(sel); refresh(true); return; }
       if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
-      toast(j.msg.replace(/^.*?(\(.*\))$/, 'Moved! $1'), 1600);
+      var oa = /provokes an opportunity attack from (.*)$/.exec(j.msg);
+      if (oa) toast('⚠ Leaving their reach: ' + oa[1] + ' may take a free attack at you.', 3600);
+      else toast(j.msg.replace(/^.*?(\(.*\))$/, 'Moved! $1'), 1600);
       var id = t.id; sel = null;
       setTimeout(function () { var nt = S.tokens.find(function (o) { return o.id === id; }); if (nt && canControl(nt) && !sel) selectToken(nt); }, 250);
     }).catch(function () { busy = false; t.x = ox; t.y = oy; render(); toast('Lost connection to the table.'); });
@@ -486,6 +570,7 @@
   function tapCell(x, y) {
     if (VIEW_ONLY || !onMap(x, y) || busy) return;
     var hit = S.tokens.find(function (t) { return t.x === x && t.y === y; });
+    if (aiming) { aimAt(hit); return; }
     if (hit) {
       if (hit.kind !== 'pc') { toast(hit.name + (hit.kind === 'ally' ? ' is a friend. The DM moves them.' : ': only the DM moves them.')); return; }
       if (CHAR && lc(hit.name) !== lc(CHAR)) { toast('That’s ' + hit.name + '. This screen plays ' + CHAR + '.'); return; }
@@ -559,6 +644,30 @@
     el('text', { x: c[0] * C + 50, y: c[1] * C - 10, 'font-size': 30, 'font-weight': 'bold', fill: '#fff', 'text-anchor': 'middle',
       stroke: '#000', 'stroke-width': 6, 'paint-order': 'stroke', 'font-family': 'Arial, sans-serif' }, layerPath)
       .textContent = good ? cost + ' ft' : (reach ? 'too far' : '…');
+    if (good) wayThere(t, c);
+  }
+  // The way the hero would walk, and the foes whose reach it leaves (opportunity attacks), asked once per square.
+  function wayThere(t, c) {
+    var key = t.id + '|' + t.x + ',' + t.y + '|' + c[0] + ',' + c[1];
+    if (pathInfo.key === key) { if (pathInfo.data) drawWay(pathInfo.data); return; }
+    pathInfo = { key: key, data: null };
+    fetch('/map/path?token=' + encodeURIComponent(t.id) + '&x=' + c[0] + '&y=' + c[1], { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        if (pathInfo.key !== key || !j.ok) return;
+        pathInfo.data = j;
+        if (drag && drag.cell[0] === c[0] && drag.cell[1] === c[1]) drawWay(j);
+      }).catch(function () {});
+  }
+  function drawWay(j) {
+    if (!layerPath || !j.path || j.path.length < 2) return;
+    el('polyline', { points: j.path.map(function (p) { return (p[0] * C + 50) + ',' + (p[1] * C + 50); }).join(' '), fill: 'none',
+      stroke: j.provokes.length ? '#ff9d8f' : '#eaffef', 'stroke-width': 5, 'stroke-linejoin': 'round', opacity: .8 }, layerPath);
+    j.provokes.forEach(function (n) {
+      var o = S.tokens.find(function (t) { return t.name === n; }); if (!o) return;
+      el('circle', { cx: o.x * C + 50, cy: o.y * C + 50, r: 50, fill: 'none', stroke: '#ff5a3c', 'stroke-width': 7 }, layerPath);
+      el('text', { x: o.x * C + 50, y: o.y * C - 8, 'font-size': 22, 'font-weight': 'bold', fill: '#ffdfd6', 'text-anchor': 'middle',
+        stroke: '#000', 'stroke-width': 5, 'paint-order': 'stroke', 'font-family': 'Arial, sans-serif' }, layerPath).textContent = '⚠ free attack';
+    });
   }
   function endDrag(cancel) {
     var d = drag; drag = null; svg.classList.remove('dragging');
@@ -645,15 +754,203 @@
   document.getElementById('zfit').onclick = function () { fit(); };
   if (VIEW_ONLY) svg.style.pointerEvents = 'none';
 
-  document.getElementById('undo').onclick = function () {
-    if (!sel) return;
-    post('/map/undo', { token: sel.id, character: CHAR }).then(function (j) {
+  function undoStep() {
+    var t = sel || turnHero();
+    if (!t) return;
+    post('/map/undo', { token: t.id, character: CHAR }).then(function (j) {
       toast(j.ok ? j.msg : (j.error || 'Can’t undo.'));
-      var id = sel && sel.id;
-      setTimeout(function () { var nt = S.tokens.find(function (o) { return o.id === id; }); if (nt) selectToken(nt); }, 250);
+      var id = t.id;
+      setTimeout(function () { var nt = S.tokens.find(function (o) { return o.id === id; }); if (nt && canControl(nt)) selectToken(nt); }, 250);
+    });
+  }
+  document.getElementById('undo').onclick = undoStep;
+  document.getElementById('sideundo').onclick = undoStep;
+  document.getElementById('back').onclick = function () { window.parent.postMessage({ dndMapClose: true }, '*'); };
+
+  // ── the tactical panel: build up this turn, step by step ────────────────
+  // Move, attack, move away, Dash, Disengage... in any order within the turn's budget. Each step lands in the
+  // turn plan; Undo takes back the last one; End turn hands the plan to the DM, cover and all, as fact.
+  function turnHero() {      // this screen's hero on the map
+    var mine = myTokens();
+    if (!CHAR && S && S.turn) mine = mine.filter(function (t) { return lc(t.name) === lc(S.turn); });
+    return mine.length === 1 ? mine[0] : null;
+  }
+  function feetOf(txt) { var m = /(\d+)\s*(?:ft|feet|foot)/i.exec(txt || ''); return m ? +m[1] : 0; }
+  function weaponRange(a) {           // "80/320", "reach", or a melee 5 ft
+    var all = [a.range, a.notes, a.name, a.type].filter(Boolean).join(' ');
+    var m = /(\d+)\s*\/\s*(\d+)/.exec(all);
+    if (m) return { range: +m[1], long: +m[2] };
+    if (/reach/i.test(all)) return { range: 10, long: 0 };
+    var f = feetOf(a.range); return { range: f || 5, long: 0 };
+  }
+  function spellInfo(name) {
+    var x = srdSpells && srdSpells[lc(name).replace(/[^a-z]/g, '')];
+    if (!x) return { slot: 'action', range: 60, self: false, level: null };
+    var t = lc(x.t), r = lc(x.r);
+    return { slot: /bonus/.test(t) ? 'bonus' : /reaction/.test(t) ? 'reaction' : 'action', level: x.l,
+             self: /^self/.test(r) && !/\(/.test(r) ? true : false, range: /touch/.test(r) ? 5 : (feetOf(r) || (/self/.test(r) ? 0 : 60)),
+             area: /self\s*\(/.test(r), when: x.t, r: x.r };
+  }
+  function loadSrd() {
+    if (srdSpells !== null) return; srdSpells = false;
+    fetch('/srd-spells', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+      srdSpells = {}; (j.spells || []).forEach(function (x) { srdSpells[lc(x.n).replace(/[^a-z]/g, '')] = x; }); renderSide();
+    }).catch(function () { srdSpells = null; });
+  }
+  function heroSpells(p) {
+    var sp = (p.sheet || {}).spells || {}, out = [];
+    function add(list, lvl) { (Array.isArray(list) ? list : []).forEach(function (n) { var nm = typeof n === 'string' ? n : (n && n.name); if (nm) out.push({ name: nm, level: lvl }); }); }
+    if (Array.isArray(sp)) add(sp, null);
+    else Object.keys(sp).forEach(function (k) {
+      var m = /^(?:level|lvl|l)?_?(\d)$/i.exec(k);
+      if (/cantrip/i.test(k)) add(sp[k], 0); else if (/book|slots|save|attack/i.test(k)) return; else add(sp[k], m ? +m[1] : null);
+    });
+    return out;
+  }
+  function slotsLeft(p, lvl) {          // free slots at this level or higher
+    var n = 0; Object.keys(p.spell_slots || {}).forEach(function (k) { var s = p.spell_slots[k]; if (+k >= lvl) n += Math.max(0, (s.max || 0) - (s.used || 0)); });
+    return n;
+  }
+  // Everything this hero could do, grouped by what it costs.
+  function options(p, t) {
+    var sh = (p && p.sheet) || {}, o = { action: [], bonus: [], reaction: [] }, cls = lc(p && p.class);
+    (sh.attacks || []).forEach(function (a) {
+      var w = weaponRange(a);
+      o.action.push({ slot: 'action', name: 'Attack: ' + a.name, label: a.name, sub: [(a.bonus || '') + ' to hit', a.damage, w.long ? w.range + '/' + w.long + ' ft' : (w.range > 5 ? w.range + ' ft' : '')].filter(Boolean).join(' · '),
+        range: w.range, long: w.long, aim: true, say: 'I attack {t} with my ' + a.name + '.' });
+      if (w.range <= 10 && !w.long) o.reaction.push({ slot: 'reaction', name: 'Opportunity attack: ' + a.name, label: 'Opportunity attack', sub: a.name, range: w.range, long: 0, aim: true, offTurn: true,
+        say: 'I take an opportunity attack at {t} with my ' + a.name + '.' });
+    });
+    var light = (sh.attacks || []).filter(function (a) { return /light/i.test([a.notes, a.type, a.name].join(' ')); });
+    if (light.length >= 2) o.bonus.push({ slot: 'bonus', name: 'Off-hand attack: ' + light[1].name, label: 'Off-hand attack', sub: light[1].name + ' · no ability bonus to damage', range: 5, long: 0, aim: true,
+      say: 'I strike {t} with my off-hand ' + light[1].name + '.' });
+    heroSpells(p || {}).forEach(function (s) {
+      var i = spellInfo(s.name), lvl = s.level !== null ? s.level : (i.level || 0);
+      var left = lvl ? slotsLeft(p, lvl) : Infinity;
+      var item = { slot: i.slot, name: 'Cast ' + s.name, label: s.name, range: i.range, long: 0, aim: !i.self && !i.area && i.range > 0, ally: true,
+        sub: [lvl ? 'level ' + lvl + ' · ' + left + ' slot' + (left === 1 ? '' : 's') + ' left' : 'cantrip', i.r].filter(Boolean).join(' · '),
+        off: lvl && !left, say: 'I cast ' + s.name + (i.self || i.area ? '.' : ' at {t}.'), offTurn: i.slot === 'reaction' };
+      o[i.slot].push(item);
+    });
+    [['Dash', 'double your movement'], ['Disengage', 'move away without free attacks'], ['Dodge', 'attacks at you have disadvantage'],
+     ['Help', 'give a friend advantage'], ['Hide', 'roll Stealth'], ['Ready', 'act later, on a trigger'], ['Use an object', 'a potion, a lever…']]
+      .forEach(function (x) { o.action.push({ slot: 'action', name: x[0], label: x[0], sub: x[1], say: x[0] === 'Dash' ? 'I dash.' : x[0] === 'Disengage' ? 'I disengage.' : x[0] === 'Dodge' ? 'I take the Dodge action.' : '' }); });
+    if (/rogue/.test(cls) && (+p.level || 1) >= 2) ['Dash', 'Disengage', 'Hide'].forEach(function (n) {
+      o.bonus.push({ slot: 'bonus', name: 'Cunning Action: ' + n, label: 'Cunning Action: ' + n, sub: 'rogue', say: 'I use Cunning Action to ' + lc(n) + '.' });
+    });
+    if (p && p.second_wind !== undefined) o.bonus.push({ slot: 'bonus', name: 'Second Wind', label: 'Second Wind', sub: p.second_wind ? 'heal 1d10 + level' : 'used', off: !p.second_wind, say: 'I use Second Wind.' });
+    (sh.features || []).forEach(function (f) {
+      var txt = (f.name || '') + ' ' + (f.text || ''), nm = f.name || '';
+      if (!nm || /second wind|cunning action/i.test(nm)) return;
+      var slot = /bonus action/i.test(txt) ? 'bonus' : /\breaction\b/i.test(txt) ? 'reaction' : null;
+      if (slot) o[slot].push({ slot: slot, name: nm, label: nm, sub: (f.text || '').slice(0, 42), say: 'I use ' + nm + '.', offTurn: slot === 'reaction' });
+    });
+    return o;
+  }
+  function pips(left, speed) {
+    var n = Math.round(speed / FT), have = Math.round(left / FT), h = '';
+    for (var i = 0; i < n; i++) h += '<i' + (i < have ? '' : ' class="gone"') + '></i>';
+    return '<div class="pips" title="Movement">' + h + '<b>' + left + ' / ' + speed + ' ft</b></div>';
+  }
+  var sideOpts = [];
+  function renderSide() {
+    var side = document.getElementById('side');
+    var t = !VIEW_ONLY && S && S.map ? turnHero() : null;
+    var show = !!(t && (S.turn || EMBED === 'pad'));
+    if (side.hidden === show) { side.hidden = !show; setTimeout(onResize, 0); }
+    if (!show) return;
+    if (srdSpells === null) loadSrd();
+    var tv = t.turn || { speed: t.speed || 30, left: t.left, ended: false };
+    var mineNow = !S.turn || lc(S.turn) === lc(t.name), ended = !!tv.ended;
+    document.getElementById('sidewho').textContent = t.name + (t.down ? ' (down)' : '');
+    var w = document.getElementById('sidewhen');
+    w.className = 'when' + (mineNow && !ended ? ' mine' : '');
+    w.textContent = t.down ? 'Down! Wait for help.' : ended ? 'Turn ended. Waiting for the DM.' : mineNow ? (S.turn ? 'Your turn! Build it up step by step.' : 'Free movement (no fight order).') : 'It’s ' + S.turn + '’s turn. Reactions only.';
+    var slot = function (k, lab, cls) { var u = tv[k]; return '<div class="slot ' + cls + (u ? ' used' : '') + '" title="' + esc(u || lab + ' ready') + '">' + (u ? '✓ ' : '') + lab + '</div>'; };
+    document.getElementById('sidebudget').innerHTML = pips(tv.left, tv.speed) +
+      '<div class="slots">' + slot('action', 'Action', 'action') + slot('bonus', 'Bonus', 'bonus') + slot('reaction', 'Reaction', 'reaction') + '</div>' +
+      (tv.disengaged ? '<div style="font-size:13px;color:#9fd4a8">Disengaged: moving away is safe this turn.</div>' : '');
+    var o = options(hero, t), h = '', canAct = mineNow && !ended && !t.down;
+    sideOpts = [];
+    function list(items, used, title, note) {
+      if (!items.length) return;
+      h += '<h4>' + title + (note ? ' <small>' + note + '</small>' : '') + '</h4>';
+      items.forEach(function (it) {
+        var ok = !t.down && !used && !it.off && (it.slot === 'reaction' ? (!ended || true) : canAct);
+        sideOpts.push(it);
+        var on = aiming && aiming.name === it.name;
+        h += '<button class="opt' + (on ? ' on' : '') + '" data-o="' + (sideOpts.length - 1) + '"' + (ok ? '' : ' disabled') + '><span>' + esc(it.label) +
+          (it.aim ? ' <span title="pick a target">🎯</span>' : '') + '</span><small>' + esc(it.sub || '') + '</small></button>';
+      });
+    }
+    var plan = (S.turn && lc(S.turn) === lc(t.name)) ? (S.plan || []) : [];
+    h += '<h4>This turn</h4><ol class="plan">' + plan.map(function (p) { return '<li' + (/opportunity attack/.test(p) ? ' class="oa"' : '') + '>' + esc(p) + '</li>'; }).join('') + '</ol>';
+    if (canAct && tv.left) h += '<div style="font-size:13px;color:#9fd4a8;margin:6px 2px">Drag your hero or tap a green square to move.</div>';
+    list(o.action, tv.action, 'Action', tv.action ? 'used' : '');
+    list(o.bonus, tv.bonus, 'Bonus action', tv.bonus ? 'used' : '');
+    list(o.reaction, tv.reaction, 'Reaction', tv.reaction ? 'used' : 'also on others’ turns');
+    if (!hero) h += '<div style="font-size:13px;color:#8f7a55;margin:10px 2px">Your attacks and spells show here once the DM shares your sheet.</div>';
+    document.getElementById('sidebody').innerHTML = h;
+    document.getElementById('sideundo').disabled = !(mineNow && !ended && tv.steps);
+    document.getElementById('endturn').disabled = !(mineNow && !ended && S.turn && !t.down);
+  }
+  document.getElementById('sidebody').onclick = function (ev) {
+    var b = ev.target.closest('[data-o]'); if (!b || b.disabled) return;
+    var it = sideOpts[+b.dataset.o], t = turnHero(); if (!it || !t) return;
+    if (aiming && aiming.name === it.name) { stopAim(); return; }
+    if (it.aim) { startAim(t, it); return; }
+    act(t, it, null);
+  };
+  function act(t, it, target) {
+    post('/map/act', { token: t.id, character: CHAR, slot: it.slot, name: it.name, target: target ? target.id : '' }).then(function (j) {
+      if (!j.ok) { toast(j.error || 'Can’t do that now.'); return; }
+      toast('✓ ' + j.msg, 2600);
+      if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
+      if (it.say && window.parent !== window) window.parent.postMessage({ dndMapSay: it.say.replace('{t}', target ? target.name : 'them') }, '*');
+      if (/dash|disengage/i.test(it.name)) setTimeout(function () { var nt = S.tokens.find(function (o) { return o.id === t.id; }); if (nt && canControl(nt)) selectToken(nt); }, 300);
+    });
+  }
+  function startAim(t, it) {
+    aiming = { slot: it.slot, name: it.name, label: it.label, it: it, range: it.range || 5, long: it.long || 0, ally: !!it.ally, targets: null, who: t };
+    document.getElementById('aimtxt').textContent = it.label + ': tap a target (' + (it.long ? it.range + '/' + it.long : it.range) + ' ft)';
+    document.getElementById('aim').hidden = false;
+    fetch('/map/targets?token=' + encodeURIComponent(t.id) + '&range=' + aiming.range + '&long=' + aiming.long, { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        if (!aiming || aiming.name !== it.name) return;
+        aiming.targets = (j.targets || []).filter(function (o) { return aiming.ally || o.kind === 'enemy' || o.kind === 'ally'; });
+        if (!aiming.targets.some(function (o) { return o.ok || o.long; })) toast('Nobody in reach for ' + it.label + '. Move closer first.', 3000);
+        render();
+      }).catch(function () { stopAim(); toast('Lost connection to the table.'); });
+    render();
+  }
+  function stopAim() { aiming = null; document.getElementById('aim').hidden = true; if (S && S.map) render(); }
+  document.getElementById('aimx').onclick = stopAim;
+  function aimAt(hit) {
+    var a = aiming;
+    var tg = hit && a.targets && a.targets.find(function (o) { return o.id === hit.id; });
+    if (!tg) { toast('Tap one of the ringed figures, or Cancel.'); return; }
+    if (tg.cover === 'total') { toast(hit.name + ' is behind total cover.'); return; }
+    if (!tg.ok && !tg.long) { toast('Too far: ' + hit.name + ' is ' + tg.feet + ' ft away, reach ' + a.range + ' ft.'); return; }
+    if (tg.long) toast('Long range: the roll has disadvantage.', 2600);
+    stopAim();
+    act(a.who, a.it, hit);
+  }
+  document.getElementById('endturn').onclick = function () {
+    var t = turnHero(); if (!t) return;
+    if (!confirm('End ' + t.name.split(' ')[0] + '’s turn? Your plan goes to the DM and can’t be undone.')) return;
+    post('/map/endturn', { token: t.id, character: CHAR }).then(function (j) {
+      if (!j.ok) { toast(j.error || 'Can’t end the turn.'); return; }
+      sel = null; reach = null; stopAim();
+      toast('Turn ended. The DM has your plan.');
+      if (window.parent !== window) window.parent.postMessage({ dndMapEndTurn: { hero: t.name, plan: j.plan } }, '*');
+      else post('/player-input/stage', { character: t.name, text: 'I end my turn.' }).then(function () { post('/player-input/ready', { character: t.name, ready: true }); });
     });
   };
-  document.getElementById('back').onclick = function () { window.parent.postMessage({ dndMapClose: true }, '*'); };
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent || !e.data) return;
+    if (e.data.dndHero !== undefined) { hero = e.data.dndHero; if (S && S.map) renderSide(); }
+  });
+  if (window.parent !== window) window.parent.postMessage({ dndMapWantHero: true }, '*');
 
   // ── painted map (three.js), only when the game asks for it ─────────────
   function paintFailed(why) {
