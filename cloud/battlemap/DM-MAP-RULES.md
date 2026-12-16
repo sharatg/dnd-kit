@@ -27,11 +27,50 @@ Tool: `python3 ~/.claude/plugins/cache/neural-initiative/dm/2.7.0/skills/dnd/dis
 - Ranges: compare `show` distances to weapon ranges before calling for an attack roll.
   Out of reach → say so in the fiction and let the kid choose again (don't just swap their action).
 
+## Turns the kids plan themselves
+- On their turn a kid loads up their turn in the panel on the right: move here, attack, move away, Dash,
+  Disengage, cast. Each step is checked (movement left, action / bonus action / reaction used) and listed.
+- Their typed action arrives with the plan, e.g. "[map: turn plan, in order (cover and distances are from the map;
+  use them): 1. Move F6→F8, 10 ft; 2. Action: Longbow at Thug 1 (half cover, +2 AC); 3. Move F8→H8, 10 ft — provokes
+  an opportunity attack from Thug 2; now at H8 · 5 ft left]". **That is fact.** Resolve it in order: the attack roll
+  against AC + cover, the opportunity attack when it says "provokes" (unless they Disengaged).
+- End turn locks their hero: no more moving or undoing. You still advance the turn with push_stats.py.
+- `bmap.py endturn "Thug 1"` does the same for a monster.
+
+## Cover and height (the map works it out — use it)
+- Walls block sight. Props and terrain give cover: half (+2 AC), three-quarters (+5 AC), total (can't be targeted).
+- `bmap.py cover "Archer" "Thug 1"` → e.g. "Thug 1 vs Archer: half cover (+2 AC) from the barrel at D4, 30 ft".
+  Use it for every ranged attack and every Dex save against an effect from a point. The kids see shield badges.
+- Height: a creature on a ledge or balcony looks over low cover. "10 ft above" also adds to falling and reach.
+- Anything the map doesn't model (darkness, a creature hiding in a crowd) is still yours to rule, theatre of mind.
+
+## Hit points, conditions and numbers
+- Heroes: change HP and conditions with push_stats.py as always. The map shows their HP bar and floats the change.
+- Monsters and friends: `bmap.py hp "Thug 1" 11` once (or `--hp 11` on `place`, or "hp 11" in the map file), then
+  `bmap.py hit "Thug 1" 7` / `heal`. At 0 the token goes down. Foes show only the bar, not the numbers.
+- `bmap.py cond "Thug 1" "Prone, Frightened"` — a glow and letter badges; "" clears.
+- A hero's dice roll floats over their token by itself (gold on a natural 20).
+  `bmap.py float "<name>" "Saved!"` shows anything else.
+
+## Spells and effects
+- Cast every spell that does something visible: `bmap.py cast "Isamu" "Fireball" --at F6`,
+  `bmap.py cast "Isamu" "Guiding Bolt" --target "Thug 1"`. The shape (projectile, burst, cone, line, aura, beam,
+  touch) and colour (damage type) come from the spell's rules; a scorch or frost mark stays a while.
+- Only for something not in the rules (a monster's breath, a trap) give it: `--shape cone --type fire`.
+- Narration: `--delay 2.4` lands the effect 2.4 seconds after now, so it can hit the key word when the TV speaks.
+  Every screen plays it at the same moment.
+
 ## When the fight ends
 `push_stats.py --turn-clear` then `bmap.py hide` (story goes back to full width on the TV).
 Kids only get to move during an initiative order; outside one, `bmap.py newturn` gives everyone fresh movement.
 
 ## Map files
+Text maps (.map) take extra lines before `grid:`:
+`prop: barrel D4 E4` (cover from the prop's rules), `height: 10 H1 H2 H3` (feet above the ground),
+`enemy: Thug 1 at F3, speed 30, hp 11`.
+Props: barrel, crate, sacks, table, fence, lowwall = half cover · cart, rock, statue, pillar = three-quarters ·
+bookcase = total · campfire, brazier, torch = light, no cover. `w` in the grid is a low wall (half cover, difficult).
+
 JSON: title, grid (rows of characters), party_start, labels, tokens. Legend: . grass  _ floor  = wood  : stone
 , street  s sand  m mud(diff)  ~ water(diff)  ^ roof(diff)  * bush(diff)  r rubble(diff)  D deep water(blocked)
 \# wall  T tree. Optional "image": "<file in maps dir>" puts a picture (e.g. a page from the module) under the grid.

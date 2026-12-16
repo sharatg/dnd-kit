@@ -881,8 +881,13 @@ class Battlemap:
             for tk in mdef.get("tokens") or []:
                 c = parse_cell(tk.get("cell", ""))
                 if c:
-                    self.place(tk["name"], c[0], c[1], kind=tk.get("kind", "enemy"),
-                               speed=tk.get("speed"), label=tk.get("label"), quiet=True)
+                    nt = self.place(tk["name"], c[0], c[1], kind=tk.get("kind", "enemy"),
+                                    speed=tk.get("speed"), label=tk.get("label"), quiet=True)
+                    hp = tk.get("hp")
+                    if isinstance(hp, (list, tuple)) and hp and str(hp[0]).isdigit():
+                        nt["hp"] = [int(hp[0]), int(hp[1] if len(hp) > 1 else hp[0])]
+                    elif isinstance(hp, int):
+                        nt["hp"] = [hp, hp]
             self._changed(f"Map: {m['title']}")
 
     def place(self, name: str, x: int, y: int, *, kind: str = "enemy", speed=None,

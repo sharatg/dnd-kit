@@ -15,6 +15,24 @@
   bmap.py door C4 open|close            open or shut a door (+ closed, / open in the map; a hero walking in opens it)
   bmap.py hide | unhide | clear
 
+Fight state (heroes' HP and conditions come from push_stats.py; these are for monsters and friends):
+  bmap.py hp "Thug 1" 11 [11]          set hit points (current, max): an HP bar shows over the token
+  bmap.py hit "Thug 1" 7               damage: the number floats up, the token shakes; at 0 it goes down
+  bmap.py heal "Thug 1" 4
+  bmap.py cond "Thug 1" "Prone, Poisoned"   conditions (glow + letter badges); "" clears them
+  bmap.py float "Isamu" "Nat 20!" [--tone crit|roll|dmg|heal|fumble] [--delay 2.4]
+
+Cover, props and turns:
+  bmap.py cover "Isamu" "Thug 1"       cover the target has against an attacker, from walls, props and height
+  bmap.py prop barrel C4 | prop none C4   put (or clear) a prop: its cover comes with it (see DM-MAP-RULES.md)
+  bmap.py endturn "Thug 1"             the token's turn is over (no more moving)
+
+Spells and effects (everyone's screen plays them at the same moment):
+  bmap.py cast "Isamu" "Fireball" --at F6           shape and colour come from the spell's rules
+  bmap.py cast "Isamu" "Ray of Frost" --target "Thug 1"
+  bmap.py cast "Thug 1" "Spit" --target Isamu --shape projectile+burst --type acid    (anything not in the rules)
+      --delay 2.4  lands it 2.4 s from now (to hit a word of the narration)
+
 Turns come from the normal initiative tracker: push_stats.py --turn-order / --turn-current.
 Each token gets its speed in feet once per turn. Squares are 5 ft; difficult terrain costs 10 ft.
 """
@@ -158,6 +176,13 @@ def parse_text_map(text: str) -> dict:
         elif key == "label" and val:
             c, _, t = val.partition(" ")
             m["labels"].append({"cell": c.strip(), "text": t.strip()})
+        elif key in ("prop", "props") and val:             # prop: barrel C4 E5   (several squares, one kind)
+            w = val.replace(",", " ").split()
+            m.setdefault("props", []).extend(f"{w[0].lower()}@{c}" for c in w[1:])
+        elif key == "height" and val:                       # height: 10 C3 D3 E3   (feet above the ground)
+            w = val.replace(",", " ").split()
+            if w and w[0].isdigit():
+                m.setdefault("_heights", []).extend((int(w[0]), c) for c in w[1:])
         elif key in ("enemy", "ally") and " at " in val:
             name, _, rest = val.rpartition(" at ")
             parts = [x.strip() for x in rest.split(",")]
@@ -168,11 +193,22 @@ def parse_text_map(text: str) -> dict:
                     tk["speed"] = int(w[1])
                 elif len(w) == 2 and w[0].lower() == "label":
                     tk["label"] = w[1]
+                elif len(w) == 2 and w[0].lower() == "hp":
+                    cur, _, mx = w[1].partition("/")
+                    if cur.isdigit():
+                        tk["hp"] = [int(cur), int(mx) if mx.isdigit() else int(cur)]
             m["tokens"].append(tk)
     if not rows:
         raise SystemExit("map has no grid: put the line 'grid:' and then the rows")
     w = max(len(r) for r in rows)
     m["grid"] = [r.ljust(w, ".") for r in rows]
+    if m.get("_heights"):                                    # rows of digits, one per 5 ft, as the map file takes them
+        hs = [["0"] * w for _ in rows]
+        for ft, c in m.pop("_heights"):
+            x, y = ord(c[0].upper()) - 65, int(c[1:]) - 1 if c[1:].isdigit() else -1
+            if 0 <= y < len(rows) and 0 <= x < w:
+                hs[y][x] = str(max(0, min(9, ft // 5)))
+        m["heights"] = ["".join(r) for r in hs]
     return m
 
 
@@ -191,6 +227,13 @@ def main():
     ap.add_argument("--pc", action="store_true")
     ap.add_argument("--speed", type=int)
     ap.add_argument("--label")
+    ap.add_argument("--hp", help="place: hit points, e.g. 11 or 11/11")
+    ap.add_argument("--at", help="cast: the square the effect lands on")
+    ap.add_argument("--target", help="cast: the token it hits")
+    ap.add_argument("--shape", help="cast: projectile, beam, burst, cone, line, aura, touch (a+b = a then b)")
+    ap.add_argument("--type", help="cast: damage type (fire, cold, radiant, necrotic, lightning, acid, ...)")
+    ap.add_argument("--tone", default="roll", help="float: roll, crit, fumble, dmg, heal")
+    ap.add_argument("--delay", type=float, default=0.0, help="cast/float: seconds from now")
     a = ap.parse_args()
     c, args = a.cmd, a.args
 
@@ -216,7 +259,35 @@ def main():
         show()
     elif c == "place":
         kind = "ally" if a.ally else "pc" if a.pc else "enemy"
-        dm("place", name=args[0], cell=args[1], kind=kind, speed=a.speed, label=a.label)
+        r = dm("place", name=args[0], cell=args[1], kind=kind, speed=a.speed, label=a.label)
+        if a.hp and r.get("ok"):
+            cur, _, mx = a.hp.partition("/")
+            dm("hp", name=args[0], cur=int(cur), max=int(mx or cur))
+    elif c == "hp":
+        if len(args) < 2:
+            sys.exit('usage: bmap.py hp "Thug 1" 11 [11]')
+        dm("hp", name=args[0], cur=int(args[1]), max=int(args[2] if len(args) > 2 else args[1]))
+    elif c in ("hit", "heal"):
+        if len(args) < 2:
+            sys.exit(f'usage: bmap.py {c} "Thug 1" 7')
+        dm(c, name=args[0], amount=int(args[1]))
+    elif c == "cond":
+        dm("cond", name=args[0], conds=args[1] if len(args) > 1 else "")
+    elif c == "float":
+        dm("float", name=args[0], text=args[1] if len(args) > 1 else "", tone=a.tone, delay=a.delay)
+    elif c == "cover":
+        dm("cover", name=args[0], target=args[1])
+    elif c == "prop":
+        if len(args) < 2:
+            sys.exit("usage: bmap.py prop barrel C4   (or: prop none C4)")
+        dm("prop", kind=args[0], cell=args[1])
+    elif c == "endturn":
+        dm("endturn", name=args[0])
+    elif c == "cast":
+        if len(args) < 2:
+            sys.exit('usage: bmap.py cast "Caster" "Spell name" [--at F6 | --target "Thug 1"]')
+        dm("cast", name=args[0], spell=args[1], cell=a.at or "", target=a.target or "", shape=a.shape or "",
+           type=a.type or "", delay=a.delay)
     elif c == "move":
         dm("move", name=args[0], cell=args[1], force=a.force)
     elif c == "reach":
