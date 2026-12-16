@@ -27,7 +27,7 @@ COOKIE = "__Host-dnd" if SECURE else "dnd"          # a player's sign-in; a TV h
 COOKIES = {"player": COOKIE, "tv": COOKIE + "-tv"}
 
 PAGES = {"/": None, "/join": None, "/play": "player", "/tv": "tv", "/map": None}
-GETS = {"/game", "/portraits", "/map/state", "/map/reach", "/map/path", "/map/targets", "/map/time", "/srd-lookup", "/srd-spells", "/favicon.ico"}
+GETS = {"/game", "/portraits", "/map/state", "/map/reach", "/map/path", "/map/targets", "/map/area", "/map/time", "/srd-lookup", "/srd-spells", "/favicon.ico"}
 GET_RE = re.compile(r"/(?:portrait|scene|audio/sfx|map/img|map/three|icons)/[^/\\]{1,120}")
 STREAMS = {"/stream", "/map/stream"}
 POSTS = {
@@ -306,8 +306,8 @@ async def everything(req):
             q = "&".join(f"{k}={quote(v[:80], safe='')}" for k, v in req.query.items() if k in ("name", "level", "type"))
         elif path == "/map/reach":
             q = "token=" + quote(req.query.get("token", "")[:80], safe="")
-        elif path in ("/map/path", "/map/targets"):
-            q = "&".join(f"{k}={quote(v[:80], safe='')}" for k, v in req.query.items() if k in ("token", "x", "y", "range", "long"))
+        elif path in ("/map/path", "/map/targets", "/map/area"):
+            q = "&".join(f"{k}={quote(v[:80], safe='')}" for k, v in req.query.items() if k in ("token", "x", "y", "range", "long", "spell"))
         elif path.startswith("/map/img/"):          # only the map on the table right now
             async with req.app["http"].get(TABLE + "/map/state", headers={"Host": TABLE_HOST}) as r:
                 if path[9:] not in json.dumps((await r.json()).get("map"), ensure_ascii=False):

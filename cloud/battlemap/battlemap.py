@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import math
 import os
 import queue
 import re
@@ -120,6 +121,10 @@ def spell_fx(sp: dict) -> dict:
     a = re.search(r"(\d+)-foot[- ](radius|cone|line|cube|square|sphere|emanation)", d + " " + rng)
     if a:
         size = max(1, int(a.group(1)) // 5)
+    else:
+        a = re.search(r"line (\d+) feet long|(\d+) feet long and \d+ feet wide", d)
+        if a:
+            size = max(1, int(a.group(1) or a.group(2)) // 5)
     shape, then = "glow", None
     if re.search(r"\d+-foot cone|in a cone", d + " " + rng):
         shape = "cone"
@@ -785,7 +790,8 @@ class Battlemap:
             self._tell(t)
             return True, msg
 
-    def choose(self, t: dict, slot: str, name: str, target: Optional[dict] = None, *, who: str = "player") -> tuple[bool, str]:
+    def choose(self, t: dict, slot: str, name: str, target: Optional[dict] = None, *, who: str = "player",
+               area: Optional[dict] = None) -> tuple[bool, str]:
         """Spend the action, bonus action or reaction on something, maybe at a target (cover worked out now)."""
         with self.lock:
             rec = self.turn_rec(t)
@@ -804,6 +810,11 @@ class Battlemap:
                     return False, f"{target['name']} is behind total cover: you can't target them from here."
                 step.update({"target": target["id"], "cover": c})
                 text = f"{name} → {target['name']} at {cell_name(target['x'], target['y'])} ({self.cover_words(c)})"
+            if area:
+                if not area["ok"]:
+                    return False, area["why"] or "Can't aim it there."
+                step["area"] = {"shape": area["shape"], "at": area["at"], "hits": [h["id"] for h in area["hits"]]}
+                text = f"{name} — {self.area_words(area)}"
             low = name.lower()
             if low in ("dash",) or low.startswith("dash ") or low == "cunning action: dash":
                 rec["dash"] = step["dash"] = True
@@ -815,6 +826,85 @@ class Battlemap:
             self._changed(f"{t['name']}: {step['text']}")
             self._tell(t)
             return True, step["text"]
+
+    # ── spell areas ──────────────────────────────────────────────────────────
+    def spell_shape(self, spell: str) -> Optional[dict]:
+        """{"shape", "size" (squares), "range" (ft), "type"} when the spell covers an area, else None."""
+        sp = srd_spell(spell)
+        if not sp:
+            return None
+        fx = spell_fx(sp)
+        shape = fx["then"] or fx["shape"]
+        if shape not in ("burst", "cone", "line", "aura"):
+            return None
+        rng = (sp.get("range") or "").lower()
+        m = re.search(r"(\d+)\s*(feet|foot|ft)", rng)
+        feet = 0 if rng.startswith("self") else (int(m.group(1)) if m else (5 if "touch" in rng else 60))
+        if "mile" in rng:
+            feet = 5280
+        return {"shape": shape, "size": fx["size"], "range": feet, "type": fx["type"], "name": sp["name"]}
+
+    def spell_area(self, t: dict, spell: str, x: int, y: int, hide: Optional[set] = None) -> Optional[dict]:
+        """The squares a spell covers when the caster `t` aims it at square (x, y), and who is caught in it.
+        burst: a circle round that square · aura: a circle round the caster · cone and line: from the caster towards
+        it. Walls stop it: a creature with total cover from where the spell starts is not caught, and lesser cover
+        is reported (it adds to Dexterity saves)."""
+        sh = self.spell_shape(spell)
+        m = self.s.get("map")
+        if not sh or not m:
+            return None
+        shape, size = sh["shape"], sh["size"]
+        cx, cy = t["x"], t["y"]
+        if shape == "aura":
+            x, y = cx, cy
+        ox, oy = (x, y) if shape == "burst" else (cx, cy)
+        dx, dy = x - cx, y - cy
+        dist = math.hypot(dx, dy)
+        if shape in ("cone", "line") and dist == 0:
+            return dict(sh, cells=[], hits=[], ok=False, why="Tap a square away from you to point it.", at=[x, y])
+        ux, uy = (dx / dist, dy / dist) if dist else (0.0, 0.0)
+        origin = t if (ox, oy) == (cx, cy) else {"id": "_spell", "name": "", "x": ox, "y": oy}
+        cells = []
+        for yy in range(max(0, oy - size - 1), min(m["rows"], oy + size + 2)):
+            for xx in range(max(0, ox - size - 1), min(m["cols"], ox + size + 2)):
+                ex, ey = xx - ox, yy - oy
+                d = math.hypot(ex, ey)
+                if shape in ("burst", "aura"):
+                    inside = d <= size + 0.5 and not (shape == "aura" and d == 0)
+                elif shape == "cone":                       # as wide at any point as it is far from the caster
+                    inside = 0 < d <= size + 0.5 and (ex * ux + ey * uy) / d >= 0.88
+                else:                                       # line: 5 ft wide
+                    along, across = ex * ux + ey * uy, abs(ex * uy - ey * ux)
+                    inside = 0 < along <= size + 0.5 and across <= 0.5
+                if inside and TERRAIN.get(self.terrain_at(xx, yy), {}).get("cover") != "total":
+                    cells.append([xx, yy])
+        inside = {(c[0], c[1]) for c in cells}
+        hits = []
+        for o in self.s["tokens"]:
+            if (o["x"], o["y"]) not in inside or o.get("hidden") or (hide and o["id"] in hide):
+                continue
+            c = {"cover": None, "ac": 0} if (o["x"], o["y"]) == (ox, oy) else self.cover(origin, o)
+            if c["cover"] == "total":
+                continue
+            hits.append({"id": o["id"], "name": o["name"], "kind": o["kind"], "x": o["x"], "y": o["y"],
+                         "cover": c["cover"], "save": c["ac"], "down": bool(o.get("down"))})
+        ok, why = True, ""
+        if shape == "burst":
+            feet = 5 * max(abs(dx), abs(dy))
+            if feet > sh["range"]:
+                ok, why = False, f"Too far: {feet} ft away, range {sh['range']} ft."
+            elif (x, y) != (cx, cy) and (TERRAIN.get(self.terrain_at(x, y), {}).get("cover") == "total"
+                                         or self.cover(t, origin)["cover"] == "total"):
+                ok, why = False, "You can't see that spot."
+        return dict(sh, cells=cells, hits=hits, ok=ok, why=why, at=[x, y])
+
+    def area_words(self, a: dict) -> str:
+        feet = a["size"] * 5
+        what = {"burst": f"{feet}-ft radius at {cell_name(*a['at'])}", "aura": f"{feet} ft around the caster",
+                "cone": f"{feet}-ft cone towards {cell_name(*a['at'])}", "line": f"{feet}-ft line towards {cell_name(*a['at'])}"}[a["shape"]]
+        who = [h["name"] + (f" ({COVER_WORDS.get(h['cover'], h['cover'])}: +{h['save']} to a Dex save)" if h["cover"] else "")
+               for h in a["hits"] if not h["down"]]
+        return what + ": " + ("catches " + ", ".join(who) if who else "catches nobody")
 
     def end_turn(self, t: dict) -> tuple[bool, str]:
         with self.lock:
@@ -1128,8 +1218,33 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 hide = bm.unseen_ids() if request.headers.get("X-DND-Gateway") == "1" else set()
                 if not tg or tg.get("hidden") or tg["id"] in hide:
                     return _err("Can't see that target.", 404)
-            ok, msg = bm.choose(t, slot, str(data.get("name", "")), tg)
+            area = None
+            if data.get("spell") and data.get("cell"):
+                c = parse_cell(str(data["cell"]))
+                hide = bm.unseen_ids() if request.headers.get("X-DND-Gateway") == "1" else set()
+                area = bm.spell_area(t, str(data["spell"])[:60], c[0], c[1], hide) if c else None
+                if not area:
+                    return _err("That spell has no area to aim.", 400)
+            ok, msg = bm.choose(t, slot, str(data.get("name", "")), tg, area=area)
         return (jsonify({"ok": True, "msg": msg}) if ok else _err(msg, 409))
+
+    @app.route("/map/area")
+    def bm_area():
+        """A spell's area for the preview: with only `spell`, its shape, size and range; with a hero and a square,
+        the squares it covers and who is caught."""
+        with bm.lock:
+            spell = request.args.get("spell", "")[:60]
+            if not request.args.get("token"):
+                return jsonify({"ok": True, "area": bm.spell_shape(spell)})
+            t = bm.token(request.args.get("token", ""))
+            try:
+                x, y = int(request.args.get("x", "")), int(request.args.get("y", ""))
+            except ValueError:
+                return _err("Bad square.")
+            if not t:
+                return _err("No such token.", 404)
+            hide = bm.unseen_ids() if request.headers.get("X-DND-Gateway") == "1" else set()
+            return jsonify({"ok": True, "area": bm.spell_area(t, spell, x, y, hide)})
 
     @app.route("/map/endturn", methods=["POST"])
     def bm_endturn():

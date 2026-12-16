@@ -34,6 +34,8 @@ Tool: `python3 ~/.claude/plugins/cache/neural-initiative/dm/2.7.0/skills/dnd/dis
   use them): 1. Move F6→F8, 10 ft; 2. Action: Longbow at Thug 1 (half cover, +2 AC); 3. Move F8→H8, 10 ft — provokes
   an opportunity attack from Thug 2; now at H8 · 5 ft left]". **That is fact.** Resolve it in order: the attack roll
   against AC + cover, the opportunity attack when it says "provokes" (unless they Disengaged).
+- Area spells are aimed at a square with a preview, and arrive as "Action: Cast Fireball — 20-ft radius at F4:
+  catches Thug 1, Thug 2 (half cover: +2 to a Dex save), Garrow". Those are exactly who is in it: call for those saves.
 - End turn locks their hero: no more moving or undoing. You still advance the turn with push_stats.py.
 - `bmap.py endturn "Thug 1"` does the same for a monster.
 

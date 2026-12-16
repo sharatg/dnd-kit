@@ -126,7 +126,7 @@
     <svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
     <div id="zoom"><button class="btn" id="zin" aria-label="Zoom in">+</button><button class="btn" id="zout" aria-label="Zoom out">−</button><button class="btn" id="zfit" aria-label="Show the whole map">⤢</button><button class="btn" id="ruler" aria-label="Measure a distance" aria-pressed="false">📏</button></div>
     <div id="empty">Loading the map…</div>
-    <div id="aim" hidden><span id="aimtxt"></span><button class="btn" id="aimx">✕ Cancel</button></div>
+    <div id="aim" hidden><span id="aimtxt"></span><button class="btn" id="aimok" hidden>✓ Cast</button><button class="btn" id="aimx">✕ Cancel</button></div>
     <div id="toast"></div>
   </div>
   <aside id="side" hidden aria-label="Your turn">
@@ -523,6 +523,14 @@
     return outer;
   }
   function targetMarks(t, g) {
+    if (aiming && aiming.area) {
+      var h = aiming.data && aiming.data.hits.find(function (o) { return o.id === t.id; });
+      if (h && !h.down) {
+        el('circle', { r: 47, fill: 'none', stroke: h.kind === 'enemy' ? '#ff6b5e' : '#ffd75e', 'stroke-width': 7, class: 'turnring' }, g);
+        shield(g, h.cover);
+      }
+      return;
+    }
     var tg = aiming && aiming.targets && aiming.targets.find(function (o) { return o.id === t.id; });
     if (tg) {
       var okc = tg.ok ? '#6dff8f' : tg.long ? '#ffb347' : '#777';
@@ -567,6 +575,7 @@
     while (layerUnder.firstChild) layerUnder.removeChild(layerUnder.firstChild);
     var cur = S.turn && S.tokens.find(function (t) { return lc(t.name) === lc(S.turn); });
     if (cur) el('ellipse', { cx: cur.x * C + 50, cy: cur.y * C + 56, rx: 78, ry: 62, fill: 'url(#spot)', class: 'glow' }, layerUnder);   // turn spotlight
+    drawArea();
     S.tokens.forEach(function (t) { if (!(drag && drag.t.id === t.id)) layerTok.appendChild(tokenNode(t)); });
     if (drag) layerTok.appendChild(drag.node);                      // the lifted token on top
   }
@@ -646,6 +655,12 @@
   function tapCell(x, y) {
     if (VIEW_ONLY || !onMap(x, y) || busy) return;
     var hit = S.tokens.find(function (t) { return t.x === x && t.y === y; });
+    if (aiming && aiming.area) {
+      if (aiming.at && aiming.at[0] === x && aiming.at[1] === y && aiming.data) { if (aiming.data.ok) castArea(); else toast(aiming.data.why || 'Can’t aim it there.'); }
+      else if (aiming.area.shape !== 'aura') previewArea(x, y);
+      else if (aiming.data && aiming.data.ok) castArea();
+      return;
+    }
     if (aiming) { aimAt(hit); return; }
     if (hit) {
       if (hit.kind !== 'pc') { toast(hit.name + (hit.kind === 'ally' ? ' is a friend. The DM moves them.' : ': only the DM moves them.')); return; }
@@ -927,7 +942,7 @@
       var left = lvl ? slotsLeft(p, lvl) : Infinity;
       var item = { slot: i.slot, name: 'Cast ' + s.name, label: s.name, range: i.range, long: 0, aim: !i.self && !i.area && i.range > 0, ally: true,
         sub: [lvl ? 'level ' + lvl + ' · ' + left + ' slot' + (left === 1 ? '' : 's') + ' left' : 'cantrip', i.r].filter(Boolean).join(' · '),
-        off: lvl && !left, say: 'I cast ' + s.name + (i.self || i.area ? '.' : ' at {t}.'), offTurn: i.slot === 'reaction' };
+        off: lvl && !left, say: 'I cast ' + s.name + (i.self || i.area ? '.' : ' at {t}.'), offTurn: i.slot === 'reaction', spell: s.name };
       o[i.slot].push(item);
     });
     [['Dash', 'double your movement'], ['Disengage', 'move away without free attacks'], ['Dodge', 'attacks at you have disadvantage'],
@@ -996,19 +1011,78 @@
     var b = ev.target.closest('[data-o]'); if (!b || b.disabled) return;
     var it = sideOpts[+b.dataset.o], t = turnHero(); if (!it || !t) return;
     if (aiming && aiming.name === it.name) { stopAim(); return; }
+    if (it.spell) {                 // a spell that covers an area is aimed at a square, with a preview first
+      spellShape(it.spell, function (info) {
+        if (info) startArea(t, it, info); else if (it.aim) startAim(t, it); else act(t, it, null);
+      });
+      return;
+    }
     if (it.aim) { startAim(t, it); return; }
     act(t, it, null);
   };
-  function act(t, it, target) {
-    post('/map/act', { token: t.id, character: CHAR, slot: it.slot, name: it.name, target: target ? target.id : '' }).then(function (j) {
+  // Area spells. No hover on a tablet, so: tap a square to see the area and who it catches, then tap the same
+  // square again (or Cast) to commit. Tapping elsewhere moves the preview.
+  var shapeCache = {};
+  function cellName(x, y) { return String.fromCharCode(65 + x) + (y + 1); }
+  function spellShape(name, cb) {
+    var k = lc(name);
+    if (k in shapeCache) { cb(shapeCache[k]); return; }
+    fetch('/map/area?spell=' + encodeURIComponent(name), { credentials: 'same-origin' }).then(function (r) { return r.json(); })
+      .then(function (j) { shapeCache[k] = j.area || null; cb(shapeCache[k]); }).catch(function () { cb(null); });
+  }
+  function startArea(t, it, info) {
+    aiming = { area: info, slot: it.slot, name: it.name, label: it.label, it: it, who: t, targets: [], at: null, data: null };
+    var feet = info.size * 5, what = { burst: feet + '-ft radius, range ' + info.range + ' ft', cone: feet + '-ft cone', line: feet + '-ft line', aura: feet + ' ft around you' }[info.shape];
+    document.getElementById('aimtxt').textContent = it.label + ' (' + what + '): ' + (info.shape === 'aura' ? 'checking…' : 'tap a square to aim');
+    document.getElementById('aimok').hidden = true;
+    document.getElementById('aim').hidden = false;
+    if (info.shape === 'aura') previewArea(t.x, t.y);
+    render();
+  }
+  function previewArea(x, y) {
+    var a = aiming; if (!a || !a.area) return;
+    a.at = [x, y]; a.data = null;
+    fetch('/map/area?spell=' + encodeURIComponent(a.it.spell) + '&token=' + encodeURIComponent(a.who.id) + '&x=' + x + '&y=' + y, { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        if (aiming !== a || !a.at || a.at[0] !== x || a.at[1] !== y) return;
+        a.data = j.area || { cells: [], hits: [], ok: false, why: 'Can’t aim that here.' };
+        var up = a.data.hits.filter(function (h) { return !h.down; });
+        var foes = up.filter(function (h) { return h.kind === 'enemy'; }).length, friends = up.length - foes;
+        document.getElementById('aimtxt').textContent = a.label + ': ' + (!a.data.ok ? a.data.why :
+          (up.length ? 'catches ' + up.map(function (h) { return h.name.split(' ')[0] + (h.name.match(/\d+$/) ? ' ' + h.name.match(/\d+$/)[0] : ''); }).join(', ') : 'catches nobody') +
+          (friends ? ' ⚠ ' + friends + ' friend' + (friends > 1 ? 's' : '') + ' in it!' : '') + ' · tap again to cast');
+        document.getElementById('aimok').hidden = !a.data.ok;
+        render();
+      }).catch(function () { toast('Lost connection to the table.'); });
+  }
+  function castArea() {
+    var a = aiming; if (!a || !a.data || !a.data.ok) return;
+    var cell = cellName(a.at[0], a.at[1]);
+    stopAim();
+    act(a.who, a.it, null, cell);
+  }
+  document.getElementById('aimok').onclick = castArea;
+  function drawArea() {
+    var a = aiming; if (!a || !a.area || !a.data || !layerUnder) return;
+    var col = a.data.ok ? (FLAT_COL[a.area.type] || '#a8a0ff') : '#888';
+    a.data.cells.forEach(function (c) {
+      el('rect', { x: c[0] * C + 2, y: c[1] * C + 2, width: C - 4, height: C - 4, rx: 8, fill: col, opacity: .38, stroke: col, 'stroke-width': 3 }, layerUnder);
+    });
+    if (a.area.shape !== 'aura') el('circle', { cx: a.at[0] * C + 50, cy: a.at[1] * C + 50, r: 14, fill: '#fff', stroke: '#000', 'stroke-width': 4 }, layerUnder);
+  }
+  function act(t, it, target, cell) {
+    post('/map/act', { token: t.id, character: CHAR, slot: it.slot, name: it.name, target: target ? target.id : '', spell: cell ? it.spell : '', cell: cell || '' }).then(function (j) {
       if (!j.ok) { toast(j.error || 'Can’t do that now.'); return; }
       toast('✓ ' + j.msg, 2600);
       if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
-      if (it.say && window.parent !== window) window.parent.postMessage({ dndMapSay: it.say.replace('{t}', target ? target.name : 'them') }, '*');
+      var say = cell ? 'I cast ' + it.label + (aimWord(cell, it)) : it.say && it.say.replace('{t}', target ? target.name : 'them');
+      if (say && window.parent !== window) window.parent.postMessage({ dndMapSay: say }, '*');
       if (/dash|disengage/i.test(it.name)) setTimeout(function () { var nt = S.tokens.find(function (o) { return o.id === t.id; }); if (nt && canControl(nt)) selectToken(nt); }, 300);
     });
   }
+  function aimWord(cell, it) { var i = shapeCache[lc(it.spell)] || {}; return i.shape === 'aura' ? '.' : i.shape === 'burst' ? ' at ' + cell + '.' : ' towards ' + cell + '.'; }
   function startAim(t, it) {
+    document.getElementById('aimok').hidden = true;
     aiming = { slot: it.slot, name: it.name, label: it.label, it: it, range: it.range || 5, long: it.long || 0, ally: !!it.ally, targets: null, who: t };
     document.getElementById('aimtxt').textContent = it.label + ': tap a target (' + (it.long ? it.range + '/' + it.long : it.range) + ' ft)';
     document.getElementById('aim').hidden = false;
