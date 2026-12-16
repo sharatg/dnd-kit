@@ -258,17 +258,23 @@ export function makePainter(THREE, canvas, onFail) {
     shared(sh); sh.uniforms.uMap = uMap; sh.uniforms.uSize = uSize; sh.uniforms.uField = uField;
     sh.uniforms.uZen = uZen; sh.uniforms.uHor = uHor;
     sh.uniforms.uDrops = uDrops; sh.uniforms.uRefl = uRefl; sh.uniforms.uRes = uRes; sh.uniforms.uMirror = uMirror; sh.uniforms.uGlint = uGlint;
-    sh.vertexShader = 'varying vec2 vP;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n  vec4 dnW = vec4(transformed, 1.0);\n  #ifdef USE_INSTANCING\n  dnW = instanceMatrix * dnW;\n  #endif\n  dnW = modelMatrix * dnW; vP = vec2(dnW.x, -dnW.y);');
+    sh.vertexShader = 'varying vec2 vP; varying vec3 vHill;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n  vec4 dnW = vec4(transformed, 1.0);\n  #ifdef USE_INSTANCING\n  dnW = instanceMatrix * dnW;\n  #endif\n  dnW = modelMatrix * dnW; vP = vec2(dnW.x, -dnW.y); vHill = vec3(dnW.z, objectNormal.xy);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uZen; uniform vec3 uHor; uniform sampler2D uRefl; uniform vec2 uRes; uniform float uMirror; uniform vec3 uGlint;\n' + NOISE + GROUND)
+      .replace('#include <common>', '#include <common>\nuniform vec3 uZen; uniform vec3 uHor; uniform sampler2D uRefl; uniform vec2 uRes; uniform float uMirror; uniform vec3 uGlint; varying vec3 vHill;\n' + NOISE + GROUND)
       .replace('#include <map_fragment>', 'vec4 dnTg = dnTerrain(vP); diffuseColor.rgb = dnTg.rgb; float dnWetness = dnTg.a;')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.1, dnWetness);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(normal + dnWetness * vec3(gRip.x, -gRip.y, 0.0));')
       // wet ground mirrors the sky a little, more where the ripples tilt it
       // Open water also mirrors what stands beside it (trees, walls, pieces, fire), bent by the ripples, and
       // sparkles where the sun catches it.
-      .replace('#include <opaque_fragment>', `{ float dnTi = clamp((1.0 - normalize(normal).z) * 5.0, 0.0, 1.0);
+      // a hill reads from above by its shading: slopes facing away from the light darken, high ground is a touch
+      // paler, and a faint line marks each 5 ft step up
+      .replace('#include <opaque_fragment>', `{ float dnLv = vHill.x / 45.0, dnSt = length(vHill.yz);
+        outgoingLight *= (1.0 + 0.05 * dnLv) * clamp(1.0 - 0.6 * dnSt + 1.9 * dot(vHill.yz, vec2(-0.6, 0.8)), 0.5, 1.4);
+        float dnCl = 1.0 - smoothstep(0.0, fwidth(dnLv) * 1.6 + 0.0001, abs(fract(dnLv) - 0.5));
+        outgoingLight *= 1.0 - 0.42 * dnCl * step(0.02, dnSt); }
+      { float dnTi = clamp((1.0 - normalize(normal).z) * 5.0, 0.0, 1.0);
         outgoingLight += dnWetness * mix(uZen, uHor, dnTi) * (0.14 + 0.3 * dnTi);
         float dnOpen = smoothstep(0.6, 0.95, dnWetness);
         if (dnOpen > 0.0) {
@@ -423,10 +429,21 @@ export function makePainter(THREE, canvas, onFail) {
     return (h(i, j) * (1 - fx) + h(i + 1, j) * fx) * (1 - fy) + (h(i, j + 1) * (1 - fx) + h(i + 1, j + 1) * fx) * fy; };   // slow noise over the squares
   // raised ground (a ledge, a balcony, a rooftop): the map gives each square a level, 5 ft a step. It is drawn as
   // a block with the ground's own surface on top, and everything standing there is lifted with it.
-  const LEDGE = 30;
-  let mapHigh = [];
+  const LEDGE = 45;
+  let mapHigh = [], skirt = null;
   const hz = (x, y) => { x = Math.floor(x); y = Math.floor(y); return (x < 0 || y < 0 || x >= mapCols || y >= mapRows) ? 0 : LEDGE * Math.min(4, mapHigh[y * mapCols + x] || 0); };
-  const hzAt = (wx, wy) => hz(wx / CELL, -wy / CELL);     // by a point in the world (y up)
+  // Open ground rises and falls smoothly: the height at a point is blended between the levels of the four nearest
+  // square centres, so a hill is a slope and each square's centre still sits exactly at its own level. Built
+  // floors (boards, flagstones) stay flat blocks: a balcony or a dais has an edge.
+  const builtAt = (x, y) => { x = Math.floor(x); y = Math.floor(y); if (x < 0 || y < 0 || x >= mapCols || y >= mapRows) return false; const id = mapIds[y * mapCols + x]; return id === 1 || id === 2 || id === 3; };
+  const hzc = (x, y) => hz(Math.max(0, Math.min(mapCols - 1, x)), Math.max(0, Math.min(mapRows - 1, y)));
+  const slopeAt = (wx, wy) => {
+    const u = wx / CELL - 0.5, v = -wy / CELL - 0.5, x0 = Math.floor(u), y0 = Math.floor(v);
+    let fx = u - x0, fy = v - y0; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    const a = hzc(x0, y0), b = hzc(x0 + 1, y0), c = hzc(x0, y0 + 1), d = hzc(x0 + 1, y0 + 1);
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+  };
+  const hzAt = (wx, wy) => builtAt(wx / CELL, -wy / CELL) ? hz(wx / CELL, -wy / CELL) : slopeAt(wx, wy);     // by a point in the world (y up)
   const earthMat = new THREE.MeshStandardMaterial({ color: 0x8a745c, roughness: 0.95, emissive: 0x8a745c, emissiveIntensity: 0.3 }), ledgeGeo = new THREE.BoxGeometry(CELL, CELL, 1);
   function rnd(seed) { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); }
   function inst(geo, mat, list, shadow) {
@@ -969,7 +986,31 @@ export function makePainter(THREE, canvas, onFail) {
     mapHigh = []; (m.heights || []).forEach((row, y) => { for (let x = 0; x < cols; x++) mapHigh[y * cols + x] = parseInt(String(row)[x], 36) || 0; });
     const ledges = [];
     for (const d of uDrops.value) d.set(0, 0, -99, 0);
-    ground.scale.set(W, H, 1); ground.position.set(W / 2, -H / 2, 0);
+    // the ground is one sheet, in world units; where the map has heights it is cut finely and lifted into slopes
+    const hilly = mapHigh.some(v => v > 0), SEG = hilly ? 5 : 0;
+    ground.geometry.dispose();
+    ground.geometry = new THREE.PlaneGeometry(W, H, SEG ? cols * SEG : 1, SEG ? rows * SEG : 1);
+    ground.scale.set(1, 1, 1); ground.position.set(W / 2, -H / 2, 0);
+    if (skirt) { scene.remove(skirt); skirt.geometry.dispose(); skirt = null; }
+    if (hilly) {
+      const gp = ground.geometry.attributes.position;
+      for (let i = 0; i < gp.count; i++) gp.setZ(i, slopeAt(gp.getX(i) + W / 2, gp.getY(i) - H / 2));
+      ground.geometry.computeVertexNormals();
+      // where a hill runs off the board, close its cut side with earth
+      const sv = [], side = (x0, y0, x1, y1) => {
+        const n = Math.round(Math.hypot(x1 - x0, y1 - y0) / (CELL / SEG));
+        for (let i = 0; i < n; i++) {
+          const ax = x0 + (x1 - x0) * i / n, ay = y0 + (y1 - y0) * i / n, bx = x0 + (x1 - x0) * (i + 1) / n, by = y0 + (y1 - y0) * (i + 1) / n;
+          const az = slopeAt(ax, ay), bz = slopeAt(bx, by); if (az < 0.5 && bz < 0.5) continue;
+          sv.push(ax, ay, 0, bx, by, 0, bx, by, bz, ax, ay, 0, bx, by, bz, ax, ay, az);
+        }
+      };
+      side(0, -H, W, -H); side(W, -H, W, 0); side(W, 0, 0, 0); side(0, 0, 0, -H);
+      if (sv.length) {
+        const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sv, 3)); sg.computeVertexNormals();
+        skirt = new THREE.Mesh(sg, earthMat); scene.add(skirt);
+      }
+    }
 
     const walls = [], roofs = [], leaves = [], trunks = [], rocks = [], doorsX = [], doorsY = [], posts = [];
     const idAt = (x, y) => (x < 0 || y < 0 || x >= cols || y >= rows) ? 14 : ids[y * cols + x];
@@ -977,7 +1018,7 @@ export function makePainter(THREE, canvas, onFail) {
     const DOOR_H = WALL_H * 0.92;
     ids.forEach((id, i) => {
       const x = i % cols, y = Math.floor(i / cols), cx = x * CELL + 50, cy = -(y * CELL + 50), r = (k) => rnd(i * 7.31 + k), gz = hz(x, y);
-      if (gz > 0) ledges.push(mtx(cx, cy, gz / 2, 1, 1, gz));
+      if (gz > 0 && (id === 1 || id === 2 || id === 3)) ledges.push(mtx(cx, cy, gz / 2, 1, 1, gz));
       if (id === 15 || id === 16) {                     // a door across the gap in its wall, between two posts
         const across = solid(x - 1, y) || solid(x + 1, y) || !(solid(x, y - 1) || solid(x, y + 1));
         const x0 = x * CELL, y0 = -y * CELL;
