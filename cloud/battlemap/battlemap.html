@@ -398,6 +398,7 @@
     var grid = el('g', { stroke: painted ? 'rgba(0,0,0,.22)' : 'rgba(0,0,0,.35)', 'stroke-width': painted ? 1.5 : 2 }, layerBoard);
     for (x = 0; x <= m.cols; x++) el('line', { x1: x * C, y1: 0, x2: x * C, y2: H }, grid);
     for (y = 0; y <= m.rows; y++) el('line', { x1: 0, y1: y * C, x2: W, y2: y * C }, grid);
+    drawEdges(m, painted);
     var lab = el('g', { fill: '#bfa878', 'font-size': 30, 'text-anchor': 'middle', 'font-family': 'Georgia, serif' }, layerBoard);
     for (x = 0; x < m.cols; x++) {
       edgeLabel(lab, x * C + 50, -22, String.fromCharCode(65 + x));
@@ -458,7 +459,30 @@
         if (!f && run >= 0) { segs.push([x * C, run * C, x * C, y * C]); run = -1; }
       }
     }
+    var ed = m.edges;                             // thin walls and shut doors on the grid lines
+    if (ed) {
+      for (y = 0; y < ed.h.length; y++) for (x = 0; x < ed.h[y].length; x++) if ('#+'.indexOf(ed.h[y].charAt(x)) >= 0) segs.push([x * C, y * C, x * C + C, y * C]);
+      for (y = 0; y < ed.v.length; y++) for (x = 0; x < ed.v[y].length; x++) if ('#+'.indexOf(ed.v[y].charAt(x)) >= 0) segs.push([x * C, y * C, x * C, y * C + C]);
+    }
     return segs;
+  }
+  function edgeKey(m) { return m.edges ? m.edges.v.join('') + m.edges.h.join('') : ''; }
+  // Thin walls on the lines between squares: a dark stone line; a door is a short plank across the middle (swung
+  // aside when open). On the painted map the walls themselves are models, so only the doors are marked here.
+  function drawEdges(m, painted) {
+    var ed = m.edges; if (!ed) return;
+    var g = el('g', { 'stroke-linecap': 'round' }, layerBoard);
+    function one(mark, x1, y1, x2, y2) {
+      if (mark === '#') { if (!painted) el('line', { x1: x1, y1: y1, x2: x2, y2: y2, stroke: '#1d1915', 'stroke-width': 14 }, g); return; }
+      if (mark !== '+' && mark !== '/') return;
+      var mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = (x2 - x1) * 0.36, dy = (y2 - y1) * 0.36;
+      if (!painted) { el('line', { x1: x1, y1: y1, x2: mx - dx, y2: my - dy, stroke: '#1d1915', 'stroke-width': 14 }, g); el('line', { x1: mx + dx, y1: my + dy, x2: x2, y2: y2, stroke: '#1d1915', 'stroke-width': 14 }, g); }
+      if (mark === '+') el('line', { x1: mx - dx, y1: my - dy, x2: mx + dx, y2: my + dy, stroke: painted ? 'rgba(255,214,150,.55)' : '#8a5a2b', 'stroke-width': painted ? 5 : 11 }, g);
+      else el('line', { x1: mx - dx, y1: my - dy, x2: mx - dx - dy * 1.6, y2: my - dy + dx * 1.6, stroke: painted ? 'rgba(255,214,150,.4)' : '#8a5a2b', 'stroke-width': painted ? 4 : 9 }, g);
+    }
+    var x, y;
+    for (y = 0; y < ed.h.length; y++) for (x = 0; x < ed.h[y].length; x++) one(ed.h[y].charAt(x), x * C, y * C, x * C + C, y * C);
+    for (y = 0; y < ed.v.length; y++) for (x = 0; x < ed.v[y].length; x++) one(ed.v[y].charAt(x), x * C, y * C, x * C, y * C + C);
   }
   function sightPoly(ox, oy, segs) {
     var pts = [], seen = {}, angles = [];
@@ -486,7 +510,7 @@
     if (!eyes.length) eyes = S.tokens.filter(function (t) { return t.kind === 'pc'; });
     var mood = m.mood || 'day', far = { night: 6, dusk: 12, fog: 12 }[mood] || 0;
     var lamps = far ? (m.lights || []).map(function (c) { var r = /^([A-Za-z])(\d+)$/.exec(String(c)); return r && [r[1].toUpperCase().charCodeAt(0) - 65, +r[2] - 1]; }).filter(Boolean) : [];
-    var key = m.grid.join('') + '|' + mood + '|' + lamps.join(';') + '|' + eyes.map(function (t) { return t.x + ',' + t.y; }).sort().join(';');
+    var key = m.grid.join('') + edgeKey(m) + '|' + mood + '|' + lamps.join(';') + '|' + eyes.map(function (t) { return t.x + ',' + t.y; }).sort().join(';');
     if (losCache.key === key) return losCache.shapes;
     var segs = wallSegs(m), shapes = [];
     function add(x, y, r) {
@@ -665,7 +689,7 @@
     var wantPaint = S.style === 'painted' && !S.map.image && paintState !== 'failed';
     if (wantPaint && !paintState) loadPainter();
     if (!wantPaint && paintState === 'on') stopPainter();
-    var key = paintState + '|' + (S.map.mood || '') + '|' + (S.map.lights || []).join(',') + '|' + S.map.name + '|' + S.map.cols + 'x' + S.map.rows + '|' + (S.map.image || '') + '|' + S.map.grid.join('');
+    var key = paintState + '|' + (S.map.mood || '') + '|' + (S.map.lights || []).join(',') + '|' + S.map.name + '|' + S.map.cols + 'x' + S.map.rows + '|' + (S.map.image || '') + '|' + S.map.grid.join('') + '|' + edgeKey(S.map);
     if (key !== mapKey || !world) {
       var same = mapKey && mapKey.split('|').slice(3, 6).join('|') === key.split('|').slice(3, 6).join('|');
       mapKey = key; ruler = null; drawBoard();

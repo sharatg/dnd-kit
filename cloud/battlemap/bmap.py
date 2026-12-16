@@ -14,6 +14,7 @@
   bmap.py remove "Thug 1"
   bmap.py undo "Isamu"                 put a token back where its turn started
   bmap.py newturn                      fresh movement for all (only needed with no initiative running)
+  bmap.py wall C3-F3 n [wall|door|open|none]   a thin wall (or a door) along that side of those squares: takes no floor
   bmap.py door C4 open|close            open or shut a door (+ closed, / open in the map; a hero walking in opens it)
   bmap.py hide | unhide | clear
 
@@ -183,6 +184,13 @@ def parse_text_map(text: str) -> dict:
         elif key in ("prop", "props") and val:             # prop: barrel C4 E5   (several squares, one kind)
             w = val.replace(",", " ").split()
             m.setdefault("props", []).extend(f"{w[0].lower()}@{c}" for c in w[1:])
+        elif key in ("wall", "walls") and val:             # wall: C3-F3 n, F3-F6 e   (thin walls on the sides of squares)
+            for part in val.split(","):
+                if part.strip():
+                    m.setdefault("walls", []).append(part.strip())
+        elif key == "door" and val and len(val.split()) >= 2:   # door: D3 n   (a door on that side; "open" to leave it open)
+            w = val.split()
+            m.setdefault("walls", []).append(f"{w[0]} {w[1]} {'open' if 'open' in w[2:] else 'door'}")
         elif key == "height" and val:                       # height: 10 C3 D3 E3   (feet above the ground)
             w = val.replace(",", " ").split()
             if w and w[0].isdigit():
@@ -317,6 +325,10 @@ def main():
         dm("speed", name=args[0], speed=int(args[1]))
     elif c in ("hide", "clear", "newturn"):
         dm(c)
+    elif c == "wall":
+        if len(args) < 2 or args[1].lower()[:1] not in "nesw" or (len(args) > 2 and args[2] not in ("wall", "door", "open", "none")):
+            sys.exit("usage: bmap.py wall C3-F3 n [wall|door|open|none]   (the side of those squares: n e s w)")
+        dm("wall", cell=args[0], side=args[1].lower()[:1], kind=args[2] if len(args) > 2 else "wall")
     elif c == "door":
         if len(args) < 2 or args[1] not in ("open", "close"):
             sys.exit("usage: bmap.py door C4 open|close")

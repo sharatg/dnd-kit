@@ -1024,6 +1024,30 @@ export function makePainter(THREE, canvas, onFail) {
         for (let k = 0; k < 7; k++) { const s = 6 + 9 * r(k + 20); rocks.push(mtx(cx + (r(k + 30) - 0.5) * 80, cy + (r(k + 40) - 0.5) * 80, s * 0.4, s, s * (0.7 + 0.5 * r(k + 50)), s * 0.7, r(k + 60) * 6.28)); }
       }
     });
+    // thin walls and doors on the lines between squares (map.edges): a wall panel standing on the line, posts where
+    // walls meet or end, a plank door shut across its gap or swung back against a post
+    if (m.edges) {
+      const knots = {}, knot = (gx, gy) => { knots[gx + ',' + gy] = [gx, gy]; };
+      const run = (mark, gx, gy, along) => {            // from grid point (gx, gy), one square along x or along y
+        if (mark !== '#' && mark !== '+' && mark !== '/') return;
+        const px = gx * CELL, py = -gy * CELL, mx = px + (along === 'x' ? 50 : 0), my = py - (along === 'y' ? 50 : 0);
+        const gz = Math.max(hz(gx, gy), along === 'x' ? hz(gx, gy - 1) : hz(gx - 1, gy));
+        knot(gx, gy); knot(gx + (along === 'x' ? 1 : 0), gy + (along === 'y' ? 1 : 0));
+        if (mark === '#') {
+          if (kitMat && kit.wall) stand('wall', mtx(mx, my, gz, 1, 0.62, WALL_H / 100, along === 'x' ? 0 : Math.PI / 2));
+          else walls.push(along === 'x' ? mtx(mx, my, gz + WALL_H / 2, 1, 0.13, WALL_H) : mtx(mx, my, gz + WALL_H / 2, 0.13, 1, WALL_H));
+        } else if (along === 'x') {
+          posts.push(mtx(px + 9, py, gz + WALL_H / 2, 0.18, 0.15, WALL_H), mtx(px + 91, py, gz + WALL_H / 2, 0.18, 0.15, WALL_H));
+          if (mark === '+') doorsX.push(mtx(mx, my, gz + DOOR_H / 2, 0.66, 0.08, DOOR_H)); else doorsY.push(mtx(px + 18, py - 33, gz + DOOR_H / 2, 0.08, 0.66, DOOR_H));
+        } else {
+          posts.push(mtx(px, py - 9, gz + WALL_H / 2, 0.15, 0.18, WALL_H), mtx(px, py - 91, gz + WALL_H / 2, 0.15, 0.18, WALL_H));
+          if (mark === '+') doorsY.push(mtx(mx, my, gz + DOOR_H / 2, 0.08, 0.66, DOOR_H)); else doorsX.push(mtx(px + 33, py - 18, gz + DOOR_H / 2, 0.66, 0.08, DOOR_H));
+        }
+      };
+      (m.edges.h || []).forEach((row, gy) => { for (let gx = 0; gx < row.length; gx++) run(row[gx], gx, gy, 'x'); });
+      (m.edges.v || []).forEach((row, gy) => { for (let gx = 0; gx < row.length; gx++) run(row[gx], gx, gy, 'y'); });
+      for (const k in knots) { const [gx, gy] = knots[k]; posts.push(mtx(gx * CELL, -gy * CELL, hz(gx, gy) + (WALL_H + 3) / 2, 0.17, 0.17, WALL_H + 3)); }
+    }
     inst(boxGeo, wallMat, walls, true);
     inst(boxGeo, roofMat, roofs, true);
     inst(boxGeo, doorXMat, doorsX, true);

@@ -84,3 +84,11 @@ bookcase = total · chair, vase, stump = no cover, slow to cross · campfire, br
 JSON: title, grid (rows of characters), party_start, labels, tokens. Legend: . grass  _ floor  = wood  : stone
 , street  s sand  m mud(diff)  ~ water(diff)  ^ roof(diff)  * bush(diff)  r rubble(diff)  D deep water(blocked)
 \# wall  T tree. Optional "image": "<file in maps dir>" puts a picture (e.g. a page from the module) under the grid.
+
+**Thin walls (the usual kind).** A wall normally runs along a grid line and takes up no square, so rooms keep all their floor.
+`#` in the grid is only for solid rock or a wall that really is 5 ft thick.
+- In a text map: `wall: C3-F3 n, F3-F6 e` (the north side of C3 to F3, the east side of F3 to F6) and `door: D3 n` (add `open` for an open one).
+- In a JSON map: `"walls": ["C3-F3 n", "F3-F6 e", "D3 n door"]`.
+- On the live map: `bmap.py wall C3-F3 n` · `bmap.py wall D3 n door` · `open` · `none` to take it away.
+- In a layout plan, `building:` makes thin walls by itself; add the word `thick` for square-wide ones.
+A thin wall stops movement, sight, cover lines and spell areas. A shut door on a line stops sight and opens when someone walks through it.

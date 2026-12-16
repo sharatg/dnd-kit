@@ -12,7 +12,8 @@ A plan is `key: value` lines:
     size: 16x12                       (squares; default 16x12)
     ground: grass                     (grass, floor, stone, street, sand, wood, mud)
     mood: dusk                        (day, dusk, night, snow, fog)
-    building: cottage NE 6x5 ruined door S     (name, where, size, ruined = gaps in the walls, which side the door is)
+    building: cottage NE 6x5 ruined door S     (name, where, size, ruined = gaps in the walls, which side the door is;
+                                               walls run along the grid lines and take no floor; add "thick" for walls a square wide)
     river: N to S at F width 2 bridge at 7     (or W to E at 6; ford instead of bridge; 3+ wide is deep in the middle)
     road: W to E at 9
     pond: SW 3
@@ -81,6 +82,9 @@ class Layout:
         seed = get("seed")
         self.rng = random.Random(int(seed) if seed.isdigit() else zlib.crc32(self.title.encode()))
         self.g = [[self.ground] * self.w for _ in range(self.h)]
+        # thin walls, on the lines between squares: ev[y][x] is the line west of (x, y), eh[y][x] the line north of it
+        self.ev = [["."] * (self.w + 1) for _ in range(self.h)]
+        self.eh = [["."] * self.w for _ in range(self.h + 1)]
         self.props: dict = {}                            # (x, y) -> kind
         self.heights: dict = {}                          # (x, y) -> feet
         self.lights, self.labels, self.tokens, self.start = [], [], [], []
@@ -129,7 +133,8 @@ class Layout:
                 door = i + 2 < len(w) and w[i + 2] == "door"
                 take(*([i, i + 1, i + 2] if door else [i, i + 1]))
                 if x in ("in", "inside"):
-                    return [(xx, yy) for yy in range(y0 + 1, y0 + bh - 1) for xx in range(x0 + 1, x0 + bw - 1)], rest
+                    k = 1 if b.get("thick") else 0
+                    return [(xx, yy) for yy in range(y0 + k, y0 + bh - k) for xx in range(x0 + k, x0 + bw - k)], rest
                 if door and b["out"]:
                     ox, oy = b["out"]
                     return [(xx, yy) for yy in range(oy - 1, oy + 2) for xx in range(ox - 1, ox + 2)
@@ -184,7 +189,8 @@ class Layout:
         name = w[0].lower()
         m = re.search(r"(\d+)\s*[x×]\s*(\d+)", v)
         bw, bh = (int(m.group(1)), int(m.group(2))) if m else (6, 5)
-        bw, bh = max(3, min(self.w - 2, bw)), max(3, min(self.h - 2, bh))
+        thick = "thick" in w                              # the old way: walls that fill whole squares
+        bw, bh = max(3 if thick else 2, min(self.w - 2, bw)), max(3 if thick else 2, min(self.h - 2, bh))
         cells, _ = self.place_of([t for t in w[1:] if not re.match(r"\d+[x×]\d+", t)])
         cells = cells or self.region("center")
         cx = sum(c[0] for c in cells) / len(cells)
@@ -195,8 +201,13 @@ class Layout:
         for yy in range(y0, y0 + bh):
             for xx in range(x0, x0 + bw):
                 edge = xx in (x0, x0 + bw - 1) or yy in (y0, y0 + bh - 1)
-                self.g[yy][xx] = "#" if edge else fl
+                self.g[yy][xx] = "#" if edge and thick else fl
                 self.props.pop((xx, yy), None)
+                if not thick:                                # a wall on each outside line of the footprint
+                    if yy == y0: self.eh[yy][xx] = "#"
+                    if yy == y0 + bh - 1: self.eh[yy + 1][xx] = "#"
+                    if xx == x0: self.ev[yy][xx] = "#"
+                    if xx == x0 + bw - 1: self.ev[yy][xx + 1] = "#"
         side = ""
         if "door" in w and w.index("door") + 1 < len(w):
             side = WORDS.get(w[w.index("door") + 1].lower(), w[w.index("door") + 1].lower())[:1]
@@ -209,16 +220,27 @@ class Layout:
             side = {"n": "s", "s": "n", "e": "w", "w": "e"}[side]
             door, out = {"n": ((x0 + bw // 2, y0), (x0 + bw // 2, y0 - 1)), "s": ((x0 + bw // 2, y0 + bh - 1), (x0 + bw // 2, y0 + bh)),
                          "w": ((x0, y0 + bh // 2), (x0 - 1, y0 + bh // 2)), "e": ((x0 + bw - 1, y0 + bh // 2), (x0 + bw, y0 + bh // 2))}[side]
-        self.g[door[1]][door[0]] = "+"
+        if thick:
+            self.g[door[1]][door[0]] = "+"
+        else:
+            self.set_edge(door[0], door[1], side, "+")
         if self.g[out[1]][out[0]] in BLOCKS or self.g[out[1]][out[0]] == "~":
             self.g[out[1]][out[0]] = self.ground
         self.keep.update((door, out))
         if "ruined" in w or "ruin" in w:                 # gaps where the wall has fallen, never a corner
             walls = [(xx, yy) for yy in range(y0, y0 + bh) for xx in range(x0, x0 + bw)
                      if self.g[yy][xx] == "#" and not (xx in (x0, x0 + bw - 1) and yy in (y0, y0 + bh - 1))]
-            for c in self.rng.sample(walls, max(1, len(walls) // 5)):
+            for c in (self.rng.sample(walls, max(1, len(walls) // 5)) if walls else []):
                 self.g[c[1]][c[0]] = "r"
-        self.buildings[name] = {"rect": (x0, y0, bw, bh), "door": door, "out": out}
+            if not thick:                                # fallen stretches of the outline, with rubble lying inside
+                rim = [(xx, yy, sd) for yy in range(y0, y0 + bh) for xx in range(x0, x0 + bw)
+                       for sd, on in (("n", yy == y0), ("s", yy == y0 + bh - 1), ("w", xx == x0), ("e", xx == x0 + bw - 1))
+                       if on and (xx, yy) != door]
+                for xx, yy, sd in self.rng.sample(rim, max(1, len(rim) // 6)):
+                    self.set_edge(xx, yy, sd, ".")
+                    if (xx, yy) not in self.keep:
+                        self.g[yy][xx] = "r"
+        self.buildings[name] = {"rect": (x0, y0, bw, bh), "door": door, "out": out, "thick": thick, "side": side}
         self.notes.append(f"{name}: {cell_name(x0, y0)}–{cell_name(x0 + bw - 1, y0 + bh - 1)}, door at {cell_name(*door)}")
 
     def band(self, v: str, kind: str):
@@ -350,6 +372,23 @@ class Layout:
             self.notes.append(f"only room for {len(got)} of {n} {name}")
 
     # ── the walk check ───────────────────────────────────────────────────────
+    def edge(self, x, y, side):
+        rows, (r, c) = (self.eh, (y + (side == "s"), x)) if side in "ns" else (self.ev, (y, x + (side == "e")))
+        return rows[r][c] if 0 <= r < len(rows) and 0 <= c < len(rows[r]) else "."
+
+    def set_edge(self, x, y, side, mark):
+        rows, (r, c) = (self.eh, (y + (side == "s"), x)) if side in "ns" else (self.ev, (y, x + (side == "e")))
+        rows[r][c] = mark
+
+    def walled(self, x, y, nx, ny):
+        """A wall on the line stops a step; a door does not, except on a diagonal (as the game counts it)."""
+        dx, dy = nx - x, ny - y
+        sx, sy = ("e" if dx > 0 else "w"), ("s" if dy > 0 else "n")
+        if dx and dy:
+            return any(self.edge(a, b, sd) in "#+" for a, b, sd in
+                       ((x, y, sx), (x, y, sy), (nx, ny, "w" if dx > 0 else "e"), (nx, ny, "n" if dy > 0 else "s")))
+        return self.edge(x, y, sx if dx else sy) == "#"
+
     def passable(self, x, y):
         return self.g[y][x] not in BLOCKS and self.props.get((x, y)) not in PROP_BLOCKS
 
@@ -360,7 +399,7 @@ class Layout:
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     c = (x + dx, y + dy)
-                    if c not in seen and self.inside(*c) and self.passable(*c):
+                    if c not in seen and self.inside(*c) and self.passable(*c) and not self.walled(x, y, *c):
                         seen.add(c)
                         todo.append(c)
         return seen
@@ -381,7 +420,8 @@ class Layout:
                 n = (c[0] + dx, c[1] + dy)
                 if not self.inside(*n):
                     continue
-                step = 1 + price.get(self.g[n[1]][n[0]], 0) + (5 if self.props.get(n) in PROP_BLOCKS else 0)
+                step = 1 + price.get(self.g[n[1]][n[0]], 0) + (5 if self.props.get(n) in PROP_BLOCKS else 0) \
+                    + (60 if self.walled(c[0], c[1], *n) else 0)
                 if d + step < best.get(n, 1e9):
                     best[n], prev[n] = d + step, c
                     heapq.heappush(q, (d + step, n))
@@ -395,6 +435,10 @@ class Layout:
                 self.g[y][x] = {"#": "+", "D": "=", "T": self.ground, " ": self.ground}[ch]
                 self.notes.append(f"{cell_name(x, y)}: " + {"#": "added a door", "D": "bridged the deep water", "T": "cleared a tree",
                                                            " ": "filled a gap"}[ch] + " so everyone can be reached")
+            px, py = prev[c]
+            if self.walled(px, py, x, y):
+                self.set_edge(px, py, {(1, 0): "e", (-1, 0): "w", (0, 1): "s", (0, -1): "n"}[(x - px, y - py)], "+")
+                self.notes.append(f"{cell_name(x, y)}: added a door so everyone can be reached")
             c = prev[c]
 
     # ── build ────────────────────────────────────────────────────────────────
@@ -453,7 +497,7 @@ class Layout:
                         self.props.pop(c, None)
         # everyone the fight is about must be reachable on foot from where the heroes start
         goals = [(t["x"], t["y"]) for t in self.tokens] + [b["door"] for b in self.buildings.values()
-                                                                  if self.g[b["door"][1]][b["door"][0]] in "+/"]
+                                                                  if not b.get("thick") or self.g[b["door"][1]][b["door"][0]] in "+/"]
         for dst in goals:
             if dst not in self.reachable(self.start):
                 self.open_way(self.start, dst)
@@ -470,22 +514,33 @@ class Layout:
              "tokens": [{"name": t["name"], "cell": cell_name(t["x"], t["y"]), "kind": t["kind"],
                          **({"hp": [t["hp"], t["hp"]]} if "hp" in t else {}), **({"speed": t["speed"]} if "speed" in t else {})}
                         for t in self.tokens]}
+        if any(ch != "." for r in self.ev + self.eh for ch in r):
+            m["edges"] = {"v": ["".join(r) for r in self.ev], "h": ["".join(r) for r in self.eh]}
         if self.heights:
             m["heights"] = ["".join(str(max(0, min(9, self.heights.get((x, y), 0) // 5))) for x in range(self.w))
                             for y in range(self.h)]
         return m
 
     def picture(self) -> str:
-        """The map as text, for the DM's review: terrain, props (o), heroes' start (@), foes (E), friends (A)."""
+        """The map as text, for the DM's review: terrain, props (o), heroes' start (@), foes (E), friends (A).
+        Thin walls are drawn on the lines between squares: | and - for a wall, + for a door."""
         tok = {(t["x"], t["y"]): ("A" if t["kind"] == "ally" else "E") for t in self.tokens}
         out = ["    " + " ".join(COLS[x] for x in range(self.w))]
+        thin = any(ch != "." for r in self.ev + self.eh for ch in r)
+        hline = lambda y: "    " + " ".join({"#": "-", "+": "+", "/": "/"}.get(self.eh[y][x], " ") for x in range(self.w))
         for y in range(self.h):
-            row = []
+            if thin and any(ch != "." for ch in self.eh[y]):
+                out.append(hline(y))
+            row = ""
             for x in range(self.w):
                 c = (x, y)
-                row.append(tok.get(c) or ("@" if c in self.start else "o" if c in self.props else self.g[y][x]))
-            out.append(f"{y + 1:>3} " + " ".join(row))
-        out.append("Key: @ heroes start · E enemy · A ally · o prop · # wall · + door · T tree · * bush · ~ water · D deep · "
+                row += {"#": "|", "+": "+", "/": "/"}.get(self.ev[y][x], " ") if x else ""
+                row += tok.get(c) or ("@" if c in self.start else "o" if c in self.props else self.g[y][x])
+            lead = {"#": "|", "+": "+", "/": "/"}.get(self.ev[y][0], " ")
+            out.append(f"{y + 1:>3}{lead}" + row + {"#": "|", "+": "+", "/": "/"}.get(self.ev[y][self.w], ""))
+        if thin and any(ch != "." for ch in self.eh[self.h]):
+            out.append(hline(self.h))
+        out.append("Key: @ heroes start · E enemy · A ally · o prop · | - thin wall · # thick wall · + door · T tree · * bush · ~ water · D deep · "
                    "= wood/bridge · , road · r rubble · _ floor")
         if self.props:
             by = {}

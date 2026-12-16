@@ -248,6 +248,64 @@ class Battlemap:
         m["grid"][y] = row[:x] + ch + row[x + 1:]
         return True
 
+    # ── thin walls: on the lines between squares ─────────────────────────────
+    # map["edges"] = {"v": rows strings of cols+1 marks, "h": rows+1 strings of cols marks}. v[y][x] is the line on
+    # the west side of square (x, y); h[y][x] the line on its north side. Marks: "." nothing, "#" wall, "+" a closed
+    # door, "/" an open door. A wall here takes no floor space: both squares beside it can be stood on.
+    SIDES = {"n": (0, -1), "e": (1, 0), "s": (0, 1), "w": (-1, 0)}
+
+    def edge(self, x: int, y: int, side: str) -> str:
+        e = (self.s["map"] or {}).get("edges")
+        if not e:
+            return "."
+        rows, (r, c) = (e["h"], (y + (side == "s"), x)) if side in "ns" else (e["v"], (y, x + (side == "e")))
+        return rows[r][c] if 0 <= r < len(rows) and 0 <= c < len(rows[r]) else "."
+
+    def set_edge(self, x: int, y: int, side: str, mark: str) -> bool:
+        m = self.s["map"]
+        if not m or side not in self.SIDES or not (0 <= x < m["cols"] and 0 <= y < m["rows"]):
+            return False
+        e = m.get("edges") or _edges({}, m["cols"], m["rows"], force=True)
+        m["edges"] = e
+        rows, (r, c) = (e["h"], (y + (side == "s"), x)) if side in "ns" else (e["v"], (y, x + (side == "e")))
+        rows[r] = rows[r][:c] + mark + rows[r][c + 1:]
+        return True
+
+    def _step_sides(self, x: int, y: int, nx: int, ny: int) -> list:
+        """The lines a step crosses or brushes: one for a straight step, the four round the corner for a diagonal."""
+        dx, dy = nx - x, ny - y
+        sx, sy = ("e" if dx > 0 else "w"), ("s" if dy > 0 else "n")
+        if dx and dy:
+            return [(x, y, sx), (x, y, sy), (nx, ny, "w" if dx > 0 else "e"), (nx, ny, "n" if dy > 0 else "s")]
+        return [(x, y, sx if dx else sy)]
+
+    def step_blocked(self, x: int, y: int, nx: int, ny: int) -> bool:
+        """A wall on the line stops a step. A closed door does not (walking through opens it), except on a
+        diagonal: nobody slips round a door post or the end of a wall."""
+        if not (self.s["map"] or {}).get("edges"):
+            return False
+        sides = self._step_sides(x, y, nx, ny)
+        stop = "#+" if len(sides) > 1 else "#"
+        return any(self.edge(a, b, sd) in stop for a, b, sd in sides)
+
+    def ray_blocked(self, ax: float, ay: float, bx: float, by: float) -> bool:
+        """Does the straight line between two points cross a wall or a closed door on a grid line?"""
+        e = (self.s["map"] or {}).get("edges")
+        if not e:
+            return False
+        v, h = e["v"], e["h"]
+        if bx != ax:
+            for k in range(int(math.floor(min(ax, bx))) + 1, int(math.ceil(max(ax, bx)))):
+                r = int(math.floor(ay + (k - ax) / (bx - ax) * (by - ay)))
+                if 0 <= r < len(v) and 0 <= k < len(v[r]) and v[r][k] in "#+":
+                    return True
+        if by != ay:
+            for k in range(int(math.floor(min(ay, by))) + 1, int(math.ceil(max(ay, by)))):
+                c = int(math.floor(ax + (k - ay) / (by - ay) * (bx - ax)))
+                if 0 <= k < len(h) and 0 <= c < len(h[k]) and h[k][c] in "#+":
+                    return True
+        return False
+
     def prop_at(self, x: int, y: int) -> Optional[dict]:
         m = self.s["map"]
         if not m:
@@ -374,7 +432,7 @@ class Battlemap:
                         continue
                     nx, ny = x + dx, y + dy
                     c = self.enter_cost(nx, ny)
-                    if c is None:
+                    if c is None or self.step_blocked(x, y, nx, ny):
                         continue
                     if dx and dy and self.enter_cost(x + dx, y) is None and self.enter_cost(x, y + dy) is None:
                         continue      # no squeezing between two walls
@@ -432,8 +490,10 @@ class Battlemap:
             walls, objs, why = 0, [], set()
             for bx, by in corners(b["x"], b["y"]):
                 n = int(max(abs(bx - ax), abs(by - ay)) * 6) + 2
-                wall_hit, obj = False, 0
-                for i in range(1, n):
+                wall_hit, obj = self.ray_blocked(ax, ay, bx, by), 0
+                if wall_hit:
+                    why.add("wall")
+                for i in range(0 if wall_hit else 1, 0 if wall_hit else n):
                     f = i / n
                     cx, cy = int(ax + (bx - ax) * f), int(ay + (by - ay) * f)
                     if (cx, cy) in ((a["x"], a["y"]), (b["x"], b["y"])):
@@ -562,6 +622,8 @@ class Battlemap:
 
     def _clear(self, opaque, ax: float, ay: float, bx: float, by: float, tx: int, ty: int) -> bool:
         """Nothing opaque between two points (the target square itself may be a wall: you see its face)."""
+        if self.ray_blocked(ax, ay, bx, by):
+            return False
         dx, dy = bx - ax, by - ay
         n = int(max(abs(dx), abs(dy)) * 5) + 1
         sx, sy = int(ax), int(ay)
@@ -583,7 +645,8 @@ class Battlemap:
                 and not t.get("down")] or [(t["x"], t["y"]) for t in self.s["tokens"] if t.get("kind") == "pc"]
         mood = m.get("mood") or "day"
         lights = [c for c in (parse_cell(str(x)) for x in m.get("lights") or []) if c]
-        key = (m.get("name"), tuple(m["grid"]), tuple(sorted(eyes)), mood, tuple(lights))
+        ed = m.get("edges") or {}
+        key = (m.get("name"), tuple(m["grid"]), tuple(sorted(eyes)), mood, tuple(lights), tuple(ed.get("v", ())), tuple(ed.get("h", ())))
         if getattr(self, "_vis_key", None) == key:
             return self._vis
         opaque = [[self.terrain_at(x, y) in self.OPAQUE for x in range(cols)] for y in range(rows)]
@@ -603,7 +666,7 @@ class Battlemap:
                         continue
                     if reach_sq and max(abs(x - ex), abs(y - ey)) > reach_sq and (x, y) not in lit:
                         continue
-                    if max(abs(x - ex), abs(y - ey)) <= 1:
+                    if max(abs(x - ex), abs(y - ey)) <= 1 and not ed:
                         vis.add((x, y)); continue
                     for ox, oy in ((.5, .5), (.15, .15), (.85, .15), (.15, .85), (.85, .85)):
                         if self._clear(opaque, ex + .5, ey + .5, x + ox, y + oy, x, y):
@@ -796,6 +859,14 @@ class Battlemap:
             if self.terrain_at(x, y) == "door" and self.set_door(x, y, True):
                 note += ", opens the door"
                 step["door"] = [x, y]
+            walk = ([] if force else paths.get((x, y))) or []
+            for (px, py), (qx, qy) in zip(walk, walk[1:]):          # a closed door on a line crossed: it opens
+                for a, b, sd in self._step_sides(px, py, qx, qy):
+                    if self.edge(a, b, sd) == "+" and self.set_edge(a, b, sd, "/"):
+                        step.setdefault("edoors", []).append([a, b, sd])
+            if step.get("edoors") and not step.get("door"):
+                note += ", opens the door"
+                step["door"] = step.get("door") or True
             if provoked:
                 note += " — provokes an opportunity attack from " + " and ".join(provoked)
             step["text"] = f"Move {frm}→{cell_name(x, y)}, {cost} ft" + (", opens the door" if step.get("door") else "") + \
@@ -835,8 +906,10 @@ class Battlemap:
                     return False, "Someone is standing where you came from."
                 t["x"], t["y"] = sx, sy
                 rec["spent"] = max(0, int(rec.get("spent", 0)) - int(st.get("cost", 0)))
-                if st.get("door"):
+                if isinstance(st.get("door"), list):
                     self.set_door(st["door"][0], st["door"][1], False)
+                for a, b, sd in st.get("edoors") or []:
+                    self.set_edge(a, b, sd, "+")
                 msg = f"{t['name']} went back to {cell_name(sx, sy)}"
             else:
                 rec[st["slot"]] = None
@@ -937,7 +1010,8 @@ class Battlemap:
                 else:                                       # line: 5 ft wide
                     along, across = ex * ux + ey * uy, abs(ex * uy - ey * ux)
                     inside = 0 < along <= size + 0.5 and across <= 0.5
-                if inside and TERRAIN.get(self.terrain_at(xx, yy), {}).get("cover") != "total":
+                if inside and TERRAIN.get(self.terrain_at(xx, yy), {}).get("cover") != "total" \
+                        and not self.ray_blocked(ox + .5, oy + .5, xx + .5, yy + .5):
                     cells.append([xx, yy])
         inside = {(c[0], c[1]) for c in cells}
         hits = []
@@ -1015,6 +1089,7 @@ class Battlemap:
              "lights": [c for c in (mdef.get("lights") or []) if parse_cell(str(c))][:12],
              "props": _props(mdef.get("props")),
              "heights": [str(r) for r in (mdef.get("heights") or [])],
+             "edges": _edges(mdef, cols, rows),
              "terrain": {k: v["color"] for k, v in TERRAIN.items()},
              "costs": {k: v["cost"] for k, v in TERRAIN.items()},
              "propinfo": PROPS}
@@ -1064,6 +1139,39 @@ class Battlemap:
             if not quiet:
                 self._changed(f"{name} placed at {cell_name(x, y)}")
             return t
+
+
+EDGE_MARK = {"wall": "#", "door": "+", "open": "/", "none": ".", "clear": "."}
+
+
+def _edges(mdef: dict, cols: int, rows: int, force: bool = False) -> Optional[dict]:
+    """Thin walls for a map. From "edges" (already as marks) and/or "walls": a list like "C3-F3 n" (a wall along the
+    north side of C3 to F3), "D3 n door", "F3-F6 e", "D3 n open". None when the map has none (old maps: unchanged)."""
+    raw, specs = mdef.get("edges") or {}, mdef.get("walls") or []
+    if not raw and not specs and not force:
+        return None
+    v = [str(r).ljust(cols + 1, ".")[:cols + 1] for r in (raw.get("v") or [])][:rows]
+    h = [str(r).ljust(cols, ".")[:cols] for r in (raw.get("h") or [])][:rows + 1]
+    v += ["." * (cols + 1)] * (rows - len(v))
+    h += ["." * cols] * (rows + 1 - len(h))
+    for spec in specs:
+        w = str(spec).replace(",", " ").split()
+        if len(w) < 2 or w[1].lower()[:1] not in "nesw":
+            continue
+        a, _, b = w[0].partition("-")
+        ca, cb = parse_cell(a), parse_cell(b or a)
+        if not ca or not cb:
+            continue
+        side, mark = w[1].lower()[0], EDGE_MARK.get(w[2].lower() if len(w) > 2 else "wall", "#")
+        for y in range(min(ca[1], cb[1]), max(ca[1], cb[1]) + 1):
+            for x in range(min(ca[0], cb[0]), max(ca[0], cb[0]) + 1):
+                if not (0 <= x < cols and 0 <= y < rows):
+                    continue
+                if side in "ns":
+                    r = y + (side == "s"); h[r] = h[r][:x] + mark + h[r][x + 1:]
+                else:
+                    c = x + (side == "e"); v[y] = v[y][:c] + mark + v[y][c + 1:]
+    return {"v": v, "h": h}
 
 
 def _props(items) -> list:
@@ -1442,6 +1550,20 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                     return _err(f"No token called {d.get('name')!r}.", 404)
                 ok, msg = bm.end_turn(t)
                 return (jsonify({"ok": True, "msg": msg}) if ok else _err(msg, 409))
+            if op == "wall":                               # a thin wall or door on the side of a square, or a run of them
+                side, kind = str(d.get("side", "")).lower()[:1], str(d.get("kind") or "wall").lower()
+                if side not in bm.SIDES or kind not in EDGE_MARK:
+                    return _err("Use: wall C3-F3 n [wall|door|open|none].")
+                a, _, b = str(d.get("cell", "")).partition("-")
+                ca, cb = parse_cell(a), parse_cell(b or a)
+                if not ca or not cb:
+                    return _err("Bad cell (use like C4 or C3-F3).")
+                with bm.lock:
+                    for yy in range(min(ca[1], cb[1]), max(ca[1], cb[1]) + 1):
+                        for xx in range(min(ca[0], cb[0]), max(ca[0], cb[0]) + 1):
+                            bm.set_edge(xx, yy, side, EDGE_MARK[kind])
+                    bm._changed(f"Wall {d.get('cell')} {side}: {kind}")
+                return jsonify({"ok": True, "msg": f"{kind} on the {side} side of {d.get('cell')}."})
             if op == "door":
                 c = parse_cell(d.get("cell", ""))
                 if not c:
