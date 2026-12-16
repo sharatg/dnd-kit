@@ -59,8 +59,9 @@ Tool: `python3 ~/.claude/plugins/cache/neural-initiative/dm/2.7.0/skills/dnd/dis
   `bmap.py cast "Isamu" "Guiding Bolt" --target "Thug 1"`. The shape (projectile, burst, cone, line, aura, beam,
   touch) and colour (damage type) come from the spell's rules; a scorch or frost mark stays a while.
 - Only for something not in the rules (a monster's breath, a trap) give it: `--shape cone --type fire`.
-- Narration: `--delay 2.4` lands the effect 2.4 seconds after now, so it can hit the key word when the TV speaks.
-  Every screen plays it at the same moment.
+- Narration: `--on "fire"` holds the effect until the TV's narrator says that word, and lands it there. Run the
+  cast first, then send the beat that contains the word. (If the word never comes, it plays after 25 s.)
+  `--delay 2.4` instead lands it a fixed 2.4 seconds from now. Every screen plays it at the same moment.
 
 ## When the fight ends
 `push_stats.py --turn-clear` then `bmap.py hide` (story goes back to full width on the TV).

@@ -33,7 +33,9 @@ Spells and effects (everyone's screen plays them at the same moment):
   bmap.py cast "Isamu" "Fireball" --at F6           shape and colour come from the spell's rules
   bmap.py cast "Isamu" "Ray of Frost" --target "Thug 1"
   bmap.py cast "Thug 1" "Spit" --target Isamu --shape projectile+burst --type acid    (anything not in the rules)
-      --delay 2.4  lands it 2.4 s from now (to hit a word of the narration)
+      --on "fire"  waits until the TV's narration says that word, and lands the effect on it (send the cast
+                   BEFORE the narration beat that has the word; if the word never comes it plays after 25 s)
+      --delay 2.4  or: lands it 2.4 s from now
 
 Turns come from the normal initiative tracker: push_stats.py --turn-order / --turn-current.
 Each token gets its speed in feet once per turn. Squares are 5 ft; difficult terrain costs 10 ft.
@@ -236,6 +238,7 @@ def main():
     ap.add_argument("--type", help="cast: damage type (fire, cold, radiant, necrotic, lightning, acid, ...)")
     ap.add_argument("--tone", default="roll", help="float: roll, crit, fumble, dmg, heal")
     ap.add_argument("--delay", type=float, default=0.0, help="cast/float: seconds from now")
+    ap.add_argument("--on", default="", help="cast/float: wait until the narration says this word or phrase")
     a = ap.parse_args()
     c, args = a.cmd, a.args
 
@@ -289,7 +292,7 @@ def main():
     elif c == "cond":
         dm("cond", name=args[0], conds=args[1] if len(args) > 1 else "")
     elif c == "float":
-        dm("float", name=args[0], text=args[1] if len(args) > 1 else "", tone=a.tone, delay=a.delay)
+        dm("float", name=args[0], text=args[1] if len(args) > 1 else "", tone=a.tone, delay=a.delay, on=a.on)
     elif c == "cover":
         dm("cover", name=args[0], target=args[1])
     elif c == "prop":
@@ -302,7 +305,7 @@ def main():
         if len(args) < 2:
             sys.exit('usage: bmap.py cast "Caster" "Spell name" [--at F6 | --target "Thug 1"]')
         dm("cast", name=args[0], spell=args[1], cell=a.at or "", target=a.target or "", shape=a.shape or "",
-           type=a.type or "", delay=a.delay)
+           type=a.type or "", delay=a.delay, on=a.on)
     elif c == "move":
         dm("move", name=args[0], cell=args[1], force=a.force)
     elif c == "reach":

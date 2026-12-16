@@ -273,7 +273,8 @@
           if (!narrateOn()) { story.reveal(b.id, Infinity); spoken(b.id, -1, { failed: true }); break; }
           let pcm = null;
           try { pcm = await b.clips[i]; } catch (_) { pcm = null; }
-          const show = () => { story.reveal(b.id, i); spoken(b.id, i); };
+          // the sentence and how long its clip runs: the map lands effects that wait for a word in it
+          const show = () => { story.reveal(b.id, i); spoken(b.id, i, { text: b.parts[i], dur: pcm ? Math.round(pcm.byteLength / 48) : Math.round(b.parts[i].length * 65) }); };
           if (pcm) { show(); await playPcm(pcm); }
           else if (isLost) show();
           else { await browserSay(b.parts[i], show); }

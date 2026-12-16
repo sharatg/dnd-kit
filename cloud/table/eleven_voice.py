@@ -149,6 +149,10 @@ def speak(text: str, voice: str = "", model: str = "", timeout: float = 60) -> b
     body = {"text": text, "model_id": model}
     if model != "eleven_v3":
         body["voice_settings"] = {"stability": 0.45, "similarity_boost": 0.8, "style": 0.25, "use_speaker_boost": True}
+    timed = _speak_timed(text, vid, body, k, timeout)   # the same audio with the time of every character
+    if timed:
+        record(len(text), model)
+        return timed
     url = BASE + "/v1/text-to-speech/" + urllib.parse.quote(vid) + "?output_format=pcm_24000"
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"xi-api-key": k, "Content-Type": "application/json", "Accept": "audio/pcm"})
@@ -173,6 +177,42 @@ def speak(text: str, voice: str = "", model: str = "", timeout: float = 60) -> b
         pcm = pcm[:-1]
     record(len(text), model)
     return pcm
+
+
+_TIMES: dict = {}                                     # spoken text -> (characters, start time of each in seconds)
+
+
+def _speak_timed(text: str, vid: str, body: dict, key: str, timeout: float) -> bytes:
+    """The clip from the with-timestamps endpoint, remembering when each character is spoken, so the battle map can
+    land an effect on a word. Any problem returns b"" and the caller makes the clip the plain way."""
+    try:
+        url = BASE + "/v1/text-to-speech/" + urllib.parse.quote(vid) + "/with-timestamps?output_format=pcm_24000"
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
+                                     headers={"xi-api-key": key, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.loads(r.read().decode("utf-8"))
+        import base64
+        pcm = base64.b64decode(j["audio_base64"])
+        al = j.get("alignment") or j.get("normalized_alignment") or {}
+        chars, starts = al.get("characters") or [], al.get("character_start_times_seconds") or []
+        if len(pcm) < 1000:
+            return b""
+        if chars and len(chars) == len(starts):
+            if len(_TIMES) > 300:
+                _TIMES.clear()
+            _TIMES[text] = ("".join(chars).lower(), [float(x) for x in starts])
+        return pcm[:-1] if len(pcm) % 2 else pcm
+    except Exception:
+        return b""
+
+
+def word_time(text: str, word: str):
+    """Seconds into the clip of `text` at which `word` starts, or None when this clip has no timings."""
+    t = _TIMES.get(" ".join((text or "").split()))
+    if not t:
+        return None
+    i = t[0].find((word or "").lower())
+    return t[1][i] if 0 <= i < len(t[1]) else None
 
 
 def _load_env_file(path: str = ".env") -> None:

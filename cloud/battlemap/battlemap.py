@@ -664,18 +664,68 @@ class Battlemap:
         self.broadcast()
 
     # ── effects and floating numbers ─────────────────────────────────────────
-    def event(self, ev: dict, delay: float = 0.0) -> dict:
+    # ── effects that wait for a word of the narration ────────────────────────
+    CUE_WAIT = 25.0                                    # seconds a cued effect waits for its word before playing anyway
+
+    def cue(self, ev: dict, word: str) -> str:
+        """Hold an effect until the TV speaks `word` (a word or a short phrase from the narration to come)."""
+        key = re.sub(r"[^a-z0-9 ]", "", word.lower()).strip()
+        with self.lock:
+            self.cues = [c for c in getattr(self, "cues", []) if time.time() - c["t"] < self.CUE_WAIT]
+            self.cues.append({"ev": ev, "word": key, "t": time.time()})
+        tm = threading.Timer(self.CUE_WAIT, self._late_cues)
+        tm.daemon = True
+        tm.start()
+        return key
+
+    def _late_cues(self) -> None:
+        with self.lock:
+            late = [c for c in getattr(self, "cues", []) if time.time() - c["t"] >= self.CUE_WAIT - 0.5]
+            self.cues = [c for c in getattr(self, "cues", []) if c not in late]
+            for c in late:                             # the word never came: play it now rather than never
+                self.event(c["ev"])
+
+    def spoken(self, text: str, dur: float) -> int:
+        """The TV has just started speaking `text`, a clip `dur` seconds long. Effects cued on a word in it are set
+        to land when that word is said: from the voice's own word timings when it gives them, otherwise from how far
+        into the sentence the word is. Returns how many were set."""
+        low = re.sub(r"[^a-z0-9 ]", "", (text or "").lower())
+        n = 0
+        with self.lock:
+            for c in list(getattr(self, "cues", [])):
+                i = low.find(c["word"]) if c["word"] else -1
+                if i < 0:
+                    continue
+                self.cues.remove(c)
+                at = None
+                if self.word_time:
+                    try:
+                        at = self.word_time(text, c["word"])
+                    except Exception:
+                        at = None
+                if at is None:
+                    at = max(0.0, float(dur or 0)) * i / max(1, len(low))
+                ev = c["ev"]
+                if ev.get("k") == "spell" and ev.get("shape") == "projectile":
+                    at -= 0.45                         # it has to fly first, so the hit is what lands on the word
+                self.event(ev, max(0.0, at - 0.15), lead=0.15)
+                n += 1
+        return n
+
+    word_time = None                                   # (text, word) -> seconds into the clip, when the voice knows
+
+    def event(self, ev: dict, delay: float = 0.0, lead: float = 0.5) -> dict:
         """Something every screen plays at the same moment: `at` is server time (a little ahead, so slow screens
         catch up; or later, to land on a word of the narration). Screens sync their clocks with /map/time."""
         with self.lock:
             self.s["fx_seq"] = int(self.s.get("fx_seq", 0)) + 1
-            ev = dict(ev, id=self.s["fx_seq"], at=round(time.time() + 0.5 + max(0.0, min(float(delay or 0), 120.0)), 3))
+            ev = dict(ev, id=self.s["fx_seq"], at=round(time.time() + lead + max(0.0, min(float(delay or 0), 120.0)), 3))
             self.s["fx"] = (self.s.get("fx", []) + [ev])[-30:]
             self._changed()
             return ev
 
     def cast(self, caster: dict, spell: str, *, at: Optional[tuple] = None, target: Optional[dict] = None,
-             shape: str = "", typ: str = "", delay: float = 0.0) -> tuple[bool, str]:
+             shape: str = "", typ: str = "", delay: float = 0.0, on: str = "") -> tuple[bool, str]:
         sp = srd_spell(spell)
         fx = spell_fx(sp) if sp else {"shape": "projectile", "then": None, "type": "arcane", "size": 3}
         if shape:
@@ -687,10 +737,15 @@ class Battlemap:
         to = [target["x"], target["y"]] if target else (list(at) if at else [caster["x"], caster["y"]])
         if fx["shape"] in ("aura",) and not at and not target:
             to = [caster["x"], caster["y"]]
-        ev = self.event({"k": "spell", "name": sp["name"] if sp else spell, "from": [caster["x"], caster["y"]], "to": to,
-                         "src": caster["id"], "tgt": target["id"] if target else None, **fx}, delay)
+        ev = {"k": "spell", "name": sp["name"] if sp else spell, "from": [caster["x"], caster["y"]], "to": to,
+              "src": caster["id"], "tgt": target["id"] if target else None, **fx}
+        when = ""
+        if on.strip():
+            when = f"; waits for the narration to say “{self.cue(ev, on)}”"
+        else:
+            self.event(ev, delay)
         return True, (f"{ev['name']}: {fx['shape']}" + (f" then {fx['then']}" if fx["then"] else "") +
-                      f", {fx['type']}, from {cell_name(caster['x'], caster['y'])} to {cell_name(*to)}")
+                      f", {fx['type']}, from {cell_name(caster['x'], caster['y'])} to {cell_name(*to)}" + when)
 
     # ── moves ────────────────────────────────────────────────────────────────
     def move(self, t: dict, x: int, y: int, *, who: str, force: bool = False) -> tuple[bool, str]:
@@ -1355,13 +1410,16 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                     bm._changed()
                     return jsonify({"ok": True, "msg": f"{t['name']}: {', '.join(t['conds']) or 'no conditions'}"})
                 if op == "float":
-                    ev = bm.event({"k": "float", "tok": t["id"], "text": str(d.get("text", ""))[:40],
-                                   "tone": d.get("tone") or "roll"}, float(d.get("delay") or 0))
+                    ev = {"k": "float", "tok": t["id"], "text": str(d.get("text", ""))[:40], "tone": d.get("tone") or "roll"}
+                    if str(d.get("on") or "").strip():
+                        return jsonify({"ok": True, "msg": f"Over {t['name']} when the narration says “{bm.cue(ev, str(d['on']))}”: {ev['text']}"})
+                    bm.event(ev, float(d.get("delay") or 0))
                     return jsonify({"ok": True, "msg": f"Shown over {t['name']}: {ev['text']}"})
                 tgt = bm.token(d.get("target", "")) if d.get("target") else None
                 at = parse_cell(d.get("cell", "")) if d.get("cell") else None
                 ok, msg = bm.cast(t, str(d.get("spell", "") or d.get("shape", "effect")), at=at, target=tgt,
-                                  shape=str(d.get("shape", "")), typ=str(d.get("type", "")), delay=float(d.get("delay") or 0))
+                                  shape=str(d.get("shape", "")), typ=str(d.get("type", "")), delay=float(d.get("delay") or 0),
+                                  on=str(d.get("on") or "")[:60])
                 return jsonify({"ok": ok, "msg": msg})
             if op == "cover":
                 a, b = bm.token(d.get("name", "")), bm.token(d.get("target", ""))
@@ -1416,6 +1474,24 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 return jsonify({"ok": True, "left": bm.budget(t),
                                 "cells": sorted(cell_name(x, y) for (x, y) in r)})
         return _err(f"Unknown op {op!r}.")
+
+    try:                                               # ElevenLabs gives the time of every word; other voices don't
+        import eleven_voice as _ev
+        bm.word_time = _ev.word_time
+    except Exception:
+        pass
+
+    @app.after_request
+    def _bm_spoken(resp):
+        # The TV says which sentence it has just started, and how long the clip is: effects cued on its words land.
+        if request.path == "/game/spoken" and request.method == "POST" and resp.status_code == 200:
+            try:
+                b = request.get_json(force=True, silent=True) or {}
+                if b.get("text") and getattr(bm, "cues", None):
+                    bm.spoken(str(b["text"])[:2000], max(0.0, min(120.0, float(b.get("dur") or 0) / 1000.0)))
+            except Exception:
+                pass
+        return resp
 
     @app.after_request
     def _bm_dice(resp):
