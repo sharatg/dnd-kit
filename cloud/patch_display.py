@@ -1500,6 +1500,12 @@ APP_QAPPEND_OLD = '''        with open(QUEUE_FILE, "w", encoding="utf-8") as f:
 APP_QAPPEND_NEW = '''        with open(QUEUE_FILE, "a", encoding="utf-8") as f:   # DND-MODS-QAPPEND: never drop a waiting move
             f.write(content + "\\n")'''
 
+# Every turn push gets a stamp, so the map can tell the DM naming the same creature again from no change at all.
+APP_TURNSTAMP_OLD = '''            _current_stats["turn_order"] = new_to'''
+APP_TURNSTAMP_NEW = '''            if isinstance(new_to, dict):               # DND-MODS-TURNSTAMP
+                new_to["pushed"] = _time.time()
+            _current_stats["turn_order"] = new_to'''
+
 APP_TABLE_OLD = '''# ─── Main ─────'''
 APP_TABLE_NEW = f'''# ── {MARK}-TABLE: console, join, TV and hero pages (table.py) ──
 try:
@@ -2066,6 +2072,7 @@ PATCHES = {
         ("replace", APP_CLASSIC_OLD, APP_CLASSIC_NEW),
         ("replace", APP_TABLE_OLD, APP_TABLE_NEW),
         ("replace", APP_QAPPEND_OLD, APP_QAPPEND_NEW),
+        ("replace", APP_TURNSTAMP_OLD, APP_TURNSTAMP_NEW),
     ],
     "templates/index.html": [
         ("replace", HTML_META_OLD, HTML_META_NEW),

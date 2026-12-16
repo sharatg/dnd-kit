@@ -179,6 +179,7 @@ class Battlemap:
         self.state_file = state_file
         self.maps_dir = maps_dir
         self.get_turn = get_turn
+        self.get_push = lambda: None          # changes on every turn push, even one naming the same creature again
         self.lock = threading.RLock()
         self.clients: list[queue.Queue] = []
         self.clients_lock = threading.Lock()
@@ -338,12 +339,35 @@ class Battlemap:
             # Count every change of "whose turn" ourselves — push_stats --turn-current
             # often omits the round, so (round, name) alone can repeat.
             mark = f"{rnd}|{cur.lower()}"
-            if self.s.get("last_turn") != mark:
+            push = self.get_push()
+            again = (push is not None and push != self.s.get("last_push") and self.s.get("last_turn") == mark
+                     and self._turn_moved_on(cur))
+            if self.s.get("last_turn") != mark or again:
                 self.s["last_turn"] = mark
                 self.s["turn_seq"] = int(self.s.get("turn_seq", 0)) + 1
+                self.s["last_push"] = push
+                self._save()
+            elif push is not None and push != self.s.get("last_push"):
+                self.s["last_push"] = push
                 self._save()
             return f"t{self.s['turn_seq']}|{cur.lower()}", cur, rnd
         return f"free{self.s.get('free_epoch', 0)}", None, None
+
+    def _turn_moved_on(self, cur: str) -> bool:
+        """The DM named the same creature again: is this a new turn? Yes if its turn was over, or if anyone
+        else has moved or acted since it began (the DM ran other turns without moving the pointer).
+        A repeat in the middle of its own turn changes nothing. Reactions don't count: they happen on others' turns."""
+        key = f"t{self.s.get('turn_seq', 0)}|{cur.lower()}"
+        mine = {t["id"] for t in self.s["tokens"] if t["name"].lower() == cur.lower()}
+        for tid, rec in self.s["turns"].items():
+            if rec.get("key") != key:
+                continue
+            if tid in mine:
+                if rec.get("ended"):
+                    return True
+            elif rec.get("spent") or rec.get("action") or rec.get("bonus") or rec.get("steps"):
+                return True
+        return False
 
     def turn_rec(self, t: dict) -> dict:
         """Movement record for this token's current turn (resets when the turn changes)."""
@@ -1214,6 +1238,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
 
     os.makedirs(maps_dir, exist_ok=True)
     bm = Battlemap(state_file, maps_dir, get_turn)
+    bm.get_push = lambda: ((get_stats() or {}).get("turn_order") or {}).get("pushed")
     bm.get_players = lambda: (get_stats() or {}).get("players") or []
     def get_order():
         # Names in turn order, with the rolled initiative when the DM pushed it ("init": {"Name": 17}). Updates that

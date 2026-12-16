@@ -208,6 +208,18 @@ _mv = J(G(a, "POST", "/map/move", {"character": "Ash", "token": "Ash", "x": 3, "
 ok("a hero's action on the map reaches the table", G(a, "POST", "/map/act", {"character": "Ash", "token": "Ash", "slot": "action", "name": "Dodge"})[0] != 403)
 ok("line of sight: no reach hole where an unseen foe stands", [3, 2] in [c[:2] for c in _rp.get("cells", [])] and [3, 2] not in [c[:2] for c in _rd.get("cells", [])]
    and not _mv.get("ok") and "unseen" in json.dumps(_mv) and "Ghoul" not in json.dumps(_mv), (_rp, _mv))
+# the DM runs other creatures' turns without moving the pointer, then names the same hero again: that is a new turn
+def _ash():
+    return next(t for t in J(T("GET", "/map/state"))["tokens"] if t["id"] == "ash")
+T("POST", "/stats", {"turn_order": {"current": "Ash", "round": 1}}); time.sleep(.2); _a0 = _ash()["left"]
+G(a, "POST", "/map/endturn", {"character": "Ash", "token": "Ash"}); _a1 = _ash()["left"]
+D5("POST", "/map/dm", {"op": "move", "name": "Corner Ghoul", "cell": "E3"})
+T("POST", "/stats", {"turn_order": {"current": "Ash", "round": 1}}); time.sleep(.2); _a2 = _ash()
+ok("same hero named again after others' turns: fresh movement and actions", _a0 == 30 and _a1 == 0 and _a2["left"] == 30 and not _a2["turn"]["ended"], (_a0, _a1, _a2.get("turn")))
+G(a, "POST", "/map/move", {"character": "Ash", "token": "Ash", "x": 1, "y": 2}); _a3 = _ash()["left"]
+T("POST", "/stats", {"turn_order": {"current": "Ash", "round": 1}}); time.sleep(.2); _a4 = _ash()["left"]
+ok("the same hero named again mid-turn: nothing resets", _a3 == 25 and _a4 == 25, (_a3, _a4))
+T("POST", "/stats", {"turn_order": None})
 T("POST", "/game/save", {"map_vision": "off", "map_style": "classic"}); D5("POST", "/map/dm", {"op": "clear"})
 ok("line of sight off: everything shows again", "vision" not in J(G(a, "GET", "/map/state")))
 ok("the DM pass still opens nothing else", all(D5(m, p, {} if m == "POST" else None)[0] == 403 for m, p in [("POST", "/game/start"), ("GET", "/invites"), ("POST", "/game/apikey"), ("POST", "/device/approve"), ("GET", "/game?admin=1")]))
