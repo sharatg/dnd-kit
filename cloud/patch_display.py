@@ -1460,6 +1460,7 @@ TTS_MAIN_OLD = '''if __name__ == "__main__":
 EXTRA_FILES = {               # kit file -> display-dir path (copied on every apply)
     "battlemap/battlemap.py": "battlemap.py",
     "battlemap/bmap.py": "bmap.py",
+    "battlemap/layout.py": "layout.py",
     "battlemap/battlemap.html": "templates/battlemap.html",
     "battlemap/three/three.module.js": "three/three.module.js",     # three.js (MIT) for the painted map
     "battlemap/three/three.core.js": "three/three.core.js",

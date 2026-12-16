@@ -2,6 +2,8 @@
 """bmap.py — DM control for the battle map on the table display (DND-MODS add-on).
 
   bmap.py maps                         list map files in ~/.claude/dnd/maps
+  bmap.py build <plan file>            make a map from a layout plan (see layout.py): writes <name>.json beside
+                                       it and prints the map as text to check; change the plan and build again
   bmap.py load <map> [--keep]          put a map on the TV (places the party + any enemies in the file)
   bmap.py show                         ASCII picture: terrain, tokens, movement left, distances
   bmap.py place "Thug 1" F3 [--ally|--pc] [--speed 30] [--label T1]
@@ -247,6 +249,19 @@ def main():
                     t = "(unreadable)"
                 print(f"  {f:<28} {t}")
         print(f"(folder: {MAPS_DIR})")
+    elif c == "build":
+        import layout
+        p = args[0] if os.path.exists(args[0]) else os.path.join(MAPS_DIR, args[0])
+        if not os.path.isfile(p):
+            p = next((p + e for e in (".plan", ".txt") if os.path.isfile(p + e)), p)
+        mdef, picture = layout.build(open(p, encoding="utf-8").read())
+        out = os.path.splitext(p)[0] + ".json"
+        mdef["name"] = os.path.splitext(os.path.basename(p))[0]
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(mdef, f, ensure_ascii=False, indent=1)
+        print(picture)
+        print(f"Saved {out}. If something is off, add a line to the plan (set: C4 #, clear: D5, or move the feature) "
+              f"and build again; then: bmap.py load {mdef['name']}")
     elif c == "load":
         name = args[0]
         p = name if os.path.exists(name) else next((os.path.join(MAPS_DIR, name + e) for e in ("", ".map", ".json")

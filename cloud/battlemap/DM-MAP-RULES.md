@@ -66,6 +66,13 @@ Tool: `python3 ~/.claude/plugins/cache/neural-initiative/dm/2.7.0/skills/dnd/dis
 `push_stats.py --turn-clear` then `bmap.py hide` (story goes back to full width on the TV).
 Kids only get to move during an initiative order; outside one, `bmap.py newturn` gives everyone fresh movement.
 
+## Maps from a plan
+Describe the place in a few lines (`building: cottage NE 6x5 ruined door S`, `river: N to S at F width 3`,
+`trees: W edge dense`, `props: 2 barrel by cottage door`, `start: SW`, `enemy: Goblin x3 near cottage, hp 7`), save
+it as `<name>.plan` in the maps folder and run `bmap.py build <name>.plan`. It places everything, checks the heroes
+can walk to every creature and door (bridging, clearing or adding a door if not, and saying so), and prints the map
+as text. Nudge with `set: C4 #`, `clear: D5`, `seed: 2` and build again. The full list is at the top of layout.py.
+
 ## Map files
 Text maps (.map) take extra lines before `grid:`:
 `prop: barrel D4 E4` (cover from the prop's rules), `height: 10 H1 H2 H3` (feet above the ground),

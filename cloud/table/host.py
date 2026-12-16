@@ -105,6 +105,20 @@ Fights: every fight goes on the battle map, so the players can see it on their s
      ################
      #::::::##::::::#
      (every line after "grid:" is one row). Columns are letters (A is the left), rows are numbers (1 is the top). Grid characters: . grass, _ floor, = wood, : stone, , street, s sand, m mud, ~ shallow water, ^ roof, * bushes, r rubble (those last five are difficult terrain), D deep water, # wall, T tree (these three block), + door, / open door w low wall (half cover, difficult) (put a + wherever a door fills a gap in a wall; a closed door blocks sight, and a hero who walks into it opens it; open or shut one yourself with python3 {bm} door C4 open|close). mood: is day, dusk, night, snow or fog, matching the scene; light: lists squares with a torch, fire or lantern (leave it out if none). Players may only see what their heroes can see (walls and buildings block sight, and at night only lit squares and about 30 ft around each hero show), so place hidden foes where they really are: the table keeps them off the players' screens until they come into view. Put no secrets in labels. If a map for this place already exists in {maps}, reuse it.
+     Quicker, and better for outdoor or bigger places: describe the place instead of drawing it. Save a layout plan with host_files.py write {maps}/<campaign-folder>-<place>.plan, a few lines such as:
+     title: Ruined cottage by the river
+     size: 16x12
+     mood: dusk
+     building: cottage NE 6x5 ruined door S
+     river: N to S at F width 3 bridge at 7
+     trees: W edge dense
+     props: 2 barrel by cottage door
+     prop: campfire center
+     ledge: SE 3x2 height 10
+     start: SW
+     enemy: Goblin x3 near cottage, hp 7
+     ally: Garrow in cottage
+     (also: road: W to E at 9 · pond: SW 3 · bushes: scattered 5 · rubble: in cottage 3 · light: in cottage · label: G4 Well. Places are N S E W NE NW SE SW center, "W edge", scattered, in/near <building>, by <building> door, at C4 D4.) Then run python3 {bm} build {maps}/<that file>.plan. It places everything, makes sure the heroes can walk to every creature and door, saves the map beside the plan as .json, and prints it as text. Look at that picture once: if something is wrong, add a nudge line to the plan (set: C4 #  ·  clear: D5 D6  ·  seed: 2 for a different scatter, or move a feature) and build again. Then load the .json in step 2.
   2. python3 {bm} load {maps}/<that file>.map (always the full path). That shows the map and places the heroes on the start squares. Add more with python3 {bm} place "Name" F3 (enemy; --ally for friends; --speed 40; --label T1). Number several of a kind ("Sahuagin 1", "Sahuagin 2"). Tokens: the first time a kind of enemy appears in this campaign, have its picture drawn in the background with the portrait tool (see Pictures), named for the kind alone ("Sahuagin | ...", what the heroes see). It becomes the token art for every one of that kind on the map, so draw each kind once; skip it if the kind already has a picture.
   3. Roll initiative and push it with python3 {ps} --turn-order '{{"order":["Sonja Nakamaru","Thug 1"],"current":"Sonja Nakamaru","round":1,"init":{{"Sonja Nakamaru":17,"Thug 1":12}}}}' using exactly the token names (init is what each rolled; the players see the order and the numbers along the top of the map), and move it on every turn with python3 {ps} --turn-current "Name".
   4. Before narrating each turn, run python3 {bm} show (squares, movement left, distances; 5 ft is adjacent). Move monsters with python3 {bm} move "Thug 1" E5; a creature at 0 HP: python3 {bm} down "Name"; gone: python3 {bm} remove "Name". The players move their own heroes on their screens, and their moves arrive with a note like [map: moved F6→F9, 15 ft left]: trust it.
