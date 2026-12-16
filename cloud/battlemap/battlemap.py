@@ -956,7 +956,21 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     os.makedirs(maps_dir, exist_ok=True)
     bm = Battlemap(state_file, maps_dir, get_turn)
     bm.get_players = lambda: (get_stats() or {}).get("players") or []
-    bm.get_order = lambda: ((get_stats() or {}).get("turn_order") or {}).get("order") or []
+    def get_order():
+        # Names in turn order, with the rolled initiative when the DM pushed it ("init": {"Name": 17}). Updates that
+        # only move the turn pointer may drop the list, so the last one seen is kept until the fight is cleared.
+        to = (get_stats() or {}).get("turn_order")
+        if not to:
+            bm.order_seen = []
+            return []
+        if to.get("order"):
+            init = to.get("init") if isinstance(to.get("init"), dict) else {}
+            low = {str(k).lower(): v for k, v in init.items()}
+            old = {o["name"].lower(): o.get("init") for o in getattr(bm, "order_seen", [])}
+            bm.order_seen = [{"name": str(n), "init": low.get(str(n).lower(), old.get(str(n).lower()))}
+                             for n in to["order"] if isinstance(n, str)]
+        return getattr(bm, "order_seen", [])
+    bm.get_order = get_order
 
     def _err(msg, code=400):
         return jsonify({"ok": False, "error": msg}), code
