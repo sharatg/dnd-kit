@@ -37,6 +37,7 @@ MODELS.update({
     "pot": (RUINS, "Pot1", 30, "h"), "skull": (RUINS, "Skull", 18, "w"),
     "table": (DUNGEON, "Table_Small", 96, "w"), "bigtable": (DUNGEON, "Table_Big", 170, "w"), "chair": (DUNGEON, "Chair", 44, "h"),
     "sacks": (DUNGEON, "Bag_Standing", 36, "h"), "vase": (DUNGEON, "Vase", 34, "h"), "bucket": (DUNGEON, "Bucket", 22, "h"),
+    "wall": (DUNGEON, "Wall_Modular", 100, "w"),            # one face of a wall square: bricks in relief
     "pedestal": (DUNGEON, "Pedestal", 60, "h"), "horse": (DUNGEON, "Statue_Horse", 120, "h"), "coins": (DUNGEON, "Coin_Pile", 40, "w"),
 })
 

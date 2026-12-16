@@ -856,6 +856,14 @@ export function makePainter(THREE, canvas, onFail) {
                  doorsX.push(mtx(cx + sg * 43, y0 - 20, DOOR_H / 2, 0.70, 0.16, DOOR_H)); }
         }
       }
+      else if (id === 12 && kitMat && kit.wall) {       // a core block, with a brick face on every side that shows
+        walls.push(mtx(cx, cy, WALL_H / 2, 0.97, 0.97, WALL_H));
+        const open = (dx, dy) => { const n = idAt(x + dx, y + dy); return n !== 12 && n !== 14; }, off = 50 - 7.7, hz = WALL_H / 100;
+        if (open(0, 1)) stand('wall', mtx(cx, cy - off, 0, 1, 0.7, hz, 0));
+        if (open(0, -1)) stand('wall', mtx(cx, cy + off, 0, 1, 0.7, hz, Math.PI));
+        if (open(1, 0)) stand('wall', mtx(cx + off, cy, 0, 1, 0.7, hz, Math.PI / 2));
+        if (open(-1, 0)) stand('wall', mtx(cx - off, cy, 0, 1, 0.7, hz, -Math.PI / 2));
+      }
       else if (id === 12) walls.push(mtx(cx, cy, WALL_H / 2, 1, 1, WALL_H));
       else if (id === 8) roofs.push(mtx(cx, cy, ROOF_H / 2, 1, 1, ROOF_H));
       else if (id === 13 && kitMat) {                   // a real tree: leafy or pine by the patch of wood it is in
