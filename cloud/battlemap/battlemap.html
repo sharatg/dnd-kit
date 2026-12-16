@@ -1013,7 +1013,10 @@
     var m = /(\d+)\s*\/\s*(\d+)/.exec(all);
     if (m) return { range: +m[1], long: +m[2] };
     if (/reach/i.test(all)) return { range: 10, long: 0 };
-    var f = feetOf(a.range); return { range: f || 5, long: 0 };
+    var f = feetOf(a.range); if (f) return { range: f, long: 0 };
+    // a spell listed among the attacks (Fire Bolt, Eldritch Blast...) with no range written: the spell's own range
+    if (srdSpells && srdSpells[lc(a.name).replace(/[^a-z]/g, '')]) return { range: spellInfo(a.name).range || 5, long: 0, spell: true };
+    return { range: 5, long: 0 };
   }
   function spellInfo(name) {
     var x = srdSpells && srdSpells[lc(name).replace(/[^a-z]/g, '')];
@@ -1049,8 +1052,8 @@
     (sh.attacks || []).forEach(function (a) {
       var w = weaponRange(a);
       o.action.push({ slot: 'action', name: 'Attack: ' + a.name, label: a.name, sub: [(a.bonus || '') + ' to hit', a.damage, w.long ? w.range + '/' + w.long + ' ft' : (w.range > 5 ? w.range + ' ft' : '')].filter(Boolean).join(' · '),
-        range: w.range, long: w.long, aim: true, say: 'I attack {t} with my ' + a.name + '.' });
-      if (w.range <= 10 && !w.long) o.reaction.push({ slot: 'reaction', name: 'Opportunity attack: ' + a.name, label: 'Opportunity attack', sub: a.name, range: w.range, long: 0, aim: true, offTurn: true,
+        range: w.range, long: w.long, aim: true, say: w.spell ? 'I cast ' + a.name + ' at {t}.' : 'I attack {t} with my ' + a.name + '.' });
+      if (w.range <= 10 && !w.long && !w.spell) o.reaction.push({ slot: 'reaction', name: 'Opportunity attack: ' + a.name, label: 'Opportunity attack', sub: a.name, range: w.range, long: 0, aim: true, offTurn: true,
         say: 'I take an opportunity attack at {t} with my ' + a.name + '.' });
     });
     var light = (sh.attacks || []).filter(function (a) { return /light/i.test([a.notes, a.type, a.name].join(' ')); });
