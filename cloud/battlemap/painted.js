@@ -259,7 +259,7 @@ export function makePainter(THREE, canvas, onFail) {
     sh.uniforms.uZen = uZen; sh.uniforms.uHor = uHor;
     sh.uniforms.uDrops = uDrops; sh.uniforms.uRefl = uRefl; sh.uniforms.uRes = uRes; sh.uniforms.uMirror = uMirror; sh.uniforms.uGlint = uGlint;
     sh.vertexShader = 'varying vec2 vP;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n  vec4 dnW = modelMatrix * vec4(transformed, 1.0); vP = vec2(dnW.x, -dnW.y);');
+      '#include <begin_vertex>\n  vec4 dnW = vec4(transformed, 1.0);\n  #ifdef USE_INSTANCING\n  dnW = instanceMatrix * dnW;\n  #endif\n  dnW = modelMatrix * dnW; vP = vec2(dnW.x, -dnW.y);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uZen; uniform vec3 uHor; uniform sampler2D uRefl; uniform vec2 uRes; uniform float uMirror; uniform vec3 uGlint;\n' + NOISE + GROUND)
       .replace('#include <map_fragment>', 'vec4 dnTg = dnTerrain(vP); diffuseColor.rgb = dnTg.rgb; float dnWetness = dnTg.a;')
@@ -421,6 +421,13 @@ export function makePainter(THREE, canvas, onFail) {
   }
   const dnPatch = (x, y) => { const h = (a, b) => rnd(a * 7.13 + b * 3.71 + 0.5); const i = Math.floor(x / 4), j = Math.floor(y / 4), fx = x / 4 - i, fy = y / 4 - j;
     return (h(i, j) * (1 - fx) + h(i + 1, j) * fx) * (1 - fy) + (h(i, j + 1) * (1 - fx) + h(i + 1, j + 1) * fx) * fy; };   // slow noise over the squares
+  // raised ground (a ledge, a balcony, a rooftop): the map gives each square a level, 5 ft a step. It is drawn as
+  // a block with the ground's own surface on top, and everything standing there is lifted with it.
+  const LEDGE = 30;
+  let mapHigh = [];
+  const hz = (x, y) => { x = Math.floor(x); y = Math.floor(y); return (x < 0 || y < 0 || x >= mapCols || y >= mapRows) ? 0 : LEDGE * Math.min(4, mapHigh[y * mapCols + x] || 0); };
+  const hzAt = (wx, wy) => hz(wx / CELL, -wy / CELL);     // by a point in the world (y up)
+  const earthMat = new THREE.MeshStandardMaterial({ color: 0x8a745c, roughness: 0.95, emissive: 0x8a745c, emissiveIntensity: 0.3 }), ledgeGeo = new THREE.BoxGeometry(CELL, CELL, 1);
   function rnd(seed) { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); }
   function inst(geo, mat, list, shadow) {
     if (!list.length) return;
@@ -458,6 +465,7 @@ export function makePainter(THREE, canvas, onFail) {
   })();
   const fires = [];
   function makeFire(x, y, z, size, seed) {
+    z += hzAt(x, y);
     const grp = new THREE.Group(); grp.position.set(x, y, z);
     FIRE_LAYERS.forEach(([col, w, a], i) => {
       const mat = new THREE.ShaderMaterial({ vertexShader: FIRE_VS, fragmentShader: FIRE_FS, transparent: true, depthWrite: false,
@@ -556,7 +564,7 @@ export function makePainter(THREE, canvas, onFail) {
       const kg = kitMat && (p.kind === 'rock' ? kit['rock' + (1 + (i + p.x * 3 + p.y) % 7)] : kit[KIT_PROP[p.kind]]);
       const b = PROP_BUILD[p.kind]; if (!b && !kg) return;
       const g = new THREE.Group(), x = p.x * CELL + 50, y = -(p.y * CELL + 50);
-      g.position.set(x, y, 0); scene.add(g); things.push(g);
+      g.position.set(x, y, hz(p.x, p.y)); scene.add(g); things.push(g);
       if (kg) { const m = part(g, kg, kitMat, 0, 0, 0, ['bookcase', 'pillar', 'statue', 'table'].includes(p.kind) ? 0 : rnd(i * 3.7 + p.x * 11 + p.y * 7) * 6.28); if (p.kind === 'rock') m.scale.setScalar(1.15); return; }
       b(g, rnd(i * 3.7 + p.x * 11 + p.y * 7), x, y);
     });
@@ -685,7 +693,7 @@ export function makePainter(THREE, canvas, onFail) {
         glow.m.material.uniforms.uE.value = glow.e * flick; core.m.material.uniforms.uE.value = core.e * flick * (x < 0.36 ? 1 : flick); },
       done() { for (const l of [glow, core]) { scene.remove(l.m); l.m.geometry.dispose(); l.m.material.dispose(); } } };
   }
-  const cellPos = (c, z) => new THREE.Vector3(c[0] * CELL + 50, -(c[1] * CELL + 50), z === undefined ? 40 : z);
+  const cellPos = (c, z) => new THREE.Vector3(c[0] * CELL + 50, -(c[1] * CELL + 50), (z === undefined ? 40 : z) + hz(c[0], c[1]));
   // Each effect is a list of particles with a start time, a life, a start and a velocity; one update moves them all.
   function effect(ev, t0) {
     const cols = (FX_COL[ev.type] || FX_COL.arcane).map(c => new THREE.Color(c)), dark = !!DARK[ev.type];
@@ -926,7 +934,7 @@ export function makePainter(THREE, canvas, onFail) {
       const sh = now - s.shake;
       if (s.shake && sh < 0.45) { sx = Math.sin(sh * 70) * 7 * (1 - sh / 0.45); s.edge.emissive.setHex(0xff2010); s.edge.emissiveIntensity = 1.2 * (1 - sh / 0.45); busy = true; }
       else if (s.shake) { s.shake = 0; s.edge.emissiveIntensity = 0; }
-      g.position.x += sx; g.position.z = z + Math.max(0, s.lift);
+      g.position.z = z + Math.max(0, s.lift) + hzAt(g.position.x, g.position.y); g.position.x += sx;
       if (s.land) { const l = now - s.land; if (l < 0.3) busy = true; else s.land = 0; }
     }
     return busy;
@@ -958,6 +966,8 @@ export function makePainter(THREE, canvas, onFail) {
     uField.value.dispose(); uField.value = fieldTex(ids, cols, rows);
     W = cols * CELL; H = rows * CELL;
     mapIds = ids; mapCols = cols; mapRows = rows; hasWater = water;
+    mapHigh = []; (m.heights || []).forEach((row, y) => { for (let x = 0; x < cols; x++) mapHigh[y * cols + x] = parseInt(String(row)[x], 36) || 0; });
+    const ledges = [];
     for (const d of uDrops.value) d.set(0, 0, -99, 0);
     ground.scale.set(W, H, 1); ground.position.set(W / 2, -H / 2, 0);
 
@@ -966,7 +976,8 @@ export function makePainter(THREE, canvas, onFail) {
     const solid = (x, y) => [8, 12, 14].includes(idAt(x, y)), indoor = (x, y) => [1, 2, 3].includes(idAt(x, y));
     const DOOR_H = WALL_H * 0.92;
     ids.forEach((id, i) => {
-      const x = i % cols, y = Math.floor(i / cols), cx = x * CELL + 50, cy = -(y * CELL + 50), r = (k) => rnd(i * 7.31 + k);
+      const x = i % cols, y = Math.floor(i / cols), cx = x * CELL + 50, cy = -(y * CELL + 50), r = (k) => rnd(i * 7.31 + k), gz = hz(x, y);
+      if (gz > 0) ledges.push(mtx(cx, cy, gz / 2, 1, 1, gz));
       if (id === 15 || id === 16) {                     // a door across the gap in its wall, between two posts
         const across = solid(x - 1, y) || solid(x + 1, y) || !(solid(x, y - 1) || solid(x, y + 1));
         const x0 = x * CELL, y0 = -y * CELL;
@@ -995,13 +1006,13 @@ export function makePainter(THREE, canvas, onFail) {
       else if (id === 13 && kitMat) {                   // a real tree: leafy or pine by the patch of wood it is in
         const pine = dnPatch(x, y) > 0.56, n = 1 + Math.floor(r(1) * 5) % 5, s = 0.82 + 0.36 * r(6);
         const name = grim && r(7) < 0.3 ? 'deadtree' + (1 + n % 3) : (pine ? 'pine' : 'tree') + (cold ? '_snow' : '') + n;
-        stand(name, mtx(cx + (r(2) - 0.5) * 24, cy + (r(3) - 0.5) * 24, 0, s, s, s * (0.9 + 0.2 * r(8)), r(4) * 6.28));
+        stand(name, mtx(cx + (r(2) - 0.5) * 24, cy + (r(3) - 0.5) * 24, gz, s, s, s * (0.9 + 0.2 * r(8)), r(4) * 6.28));
       } else if (id === 9 && kitMat) {
         const kinds = cold ? ['bush_snow1', 'bush_snow2'] : ['bush1', 'bush2', 'berrybush1', 'bush1', 'bush2', 'berrybush2'];
-        for (let k = 0; k < 2; k++) { const s = 0.75 + 0.4 * r(k + 13); stand(kinds[Math.floor(r(k + 3) * kinds.length) % kinds.length], mtx(cx + (k - 0.5) * 44 + (r(k + 5) - 0.5) * 16, cy + (r(k + 9) - 0.5) * 50, 0, s, s, s, r(k) * 6.28)); }
+        for (let k = 0; k < 2; k++) { const s = 0.75 + 0.4 * r(k + 13); stand(kinds[Math.floor(r(k + 3) * kinds.length) % kinds.length], mtx(cx + (k - 0.5) * 44 + (r(k + 5) - 0.5) * 16, cy + (r(k + 9) - 0.5) * 50, gz, s, s, s, r(k) * 6.28)); }
       } else if (id === 10 && kitMat) {
         const set = cold ? 'rock_snow' : r(2) < 0.5 ? 'rock_moss' : 'rock';
-        for (let k = 0; k < 5; k++) { const s = 0.25 + 0.5 * r(k + 20); stand(set + (1 + Math.floor(r(k + 70) * 7) % 7), mtx(cx + (r(k + 30) - 0.5) * 76, cy + (r(k + 40) - 0.5) * 76, 0, s, s, s, r(k + 60) * 6.28)); }
+        for (let k = 0; k < 5; k++) { const s = 0.25 + 0.5 * r(k + 20); stand(set + (1 + Math.floor(r(k + 70) * 7) % 7), mtx(cx + (r(k + 30) - 0.5) * 76, cy + (r(k + 40) - 0.5) * 76, gz, s, s, s, r(k + 60) * 6.28)); }
       }
       else if (id === 13) {
         const s = 40 + 8 * r(1);
@@ -1022,6 +1033,8 @@ export function makePainter(THREE, canvas, onFail) {
     const lm = inst(leafGeo, leafMat, leaves, true);
     if (lm) { const c = new THREE.Color(); leaves.forEach((_, i) => { c.setHSL(0.27 + 0.05 * rnd(i + 3), 0.45, 0.24 + 0.08 * rnd(i + 9)); lm.setColorAt(i, c); }); }
     inst(rockGeo, rockMat, rocks, true);
+    inst(ledgeGeo, earthMat, ledges, true);
+    inst(groundQuad, groundMat, ledges.map(mx => { const p = new THREE.Vector3().setFromMatrixPosition(mx); return mtx(p.x, p.y, p.z * 2 + 0.4, CELL, CELL, 1); }), false);
     for (const name in models) if (kit[name]) inst(kit[name], kitMat, models[name], true);
 
     torches.length = 0; fires.length = 0;
@@ -1175,5 +1188,5 @@ export function makePainter(THREE, canvas, onFail) {
   }
   // a first draw now finds shader problems at once
   try { renderer.compile(scene, cam); } catch (e) { fail(e && e.message || String(e)); }
-  return { setMap, setView, resize, setHeroes, dispose, renderer, cam, setTokens, hitToken, dragToken, dropToken, splash, play: onEvent, standH: STAND_H * LEAN };
+  return { setMap, setView, resize, setHeroes, dispose, renderer, cam, setTokens, hitToken, dragToken, dropToken, splash, liftAt: (x, y) => hz(x, y) * rise, play: onEvent, standH: STAND_H * LEAN };
 }

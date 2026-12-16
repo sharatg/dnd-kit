@@ -316,6 +316,8 @@
   function unlin() { var m = lin(), d = m[0] * m[3] - m[1] * m[2]; return [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d]; }
   // keeps a piece's bars and letters level and full height however the board is turned or tilted
   function upright() { return view.r || view.p ? ' matrix(' + unlin().map(function (v) { return v.toFixed(5); }).join(' ') + ' 0 0)' : ''; }
+  // a piece on raised ground is drawn higher up the screen; its ring and bars go with it
+  function raised(x, y) { var z = standees() && painter.liftAt ? painter.liftAt(x, y) : 0; return z ? ' translate(0 ' + (-z).toFixed(1) + ')' : ''; }
   function toWorld(sx, sy) {
     var qx = (sx - view.x) / view.s, qy = (sy - view.y) / view.s;
     if (!view.r && !view.p) return [qx, qy];
@@ -546,7 +548,7 @@
   }
 
   function tokenNode(t) {
-    var outer = el('g', { class: 'tok', 'data-id': t.id, transform: 'translate(' + (t.x * C + 50) + ' ' + (t.y * C + 50) + ')' + upright() });
+    var outer = el('g', { class: 'tok', 'data-id': t.id, transform: 'translate(' + (t.x * C + 50) + ' ' + (t.y * C + 50) + ')' + upright() + raised(t.x, t.y) });
     var now = Date.now(), stand = standees();
     var g = el('g', { class: (hopUntil[t.id] > now && !stand ? 'hop' : '') + (hitUntil[t.id] > now && !stand ? ' hit' : '') }, outer);
     var isTurn = S.turn && lc(S.turn) === lc(t.name);
