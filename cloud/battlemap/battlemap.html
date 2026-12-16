@@ -594,11 +594,11 @@
     var now = Date.now(), stand = standees();
     var g = el('g', { class: (hopUntil[t.id] > now && !stand ? 'hop' : '') + (hitUntil[t.id] > now && !stand ? ' hit' : '') }, outer);
     var isTurn = S.turn && lc(S.turn) === lc(t.name);
-    if (isTurn) el('circle', { r: 48, fill: 'none', stroke: '#ffd75e', 'stroke-width': 8, class: 'turnring' }, g);
-    if (sel && sel.id === t.id) el('circle', { r: 48, fill: 'none', stroke: '#fff', 'stroke-width': 6 }, g);
+    if (isTurn && !stand) el('circle', { r: 48, fill: 'none', stroke: '#ffd75e', 'stroke-width': 8, class: 'turnring' }, g);
+    if (sel && sel.id === t.id && !stand) el('circle', { r: 48, fill: 'none', stroke: '#fff', 'stroke-width': 6 }, g);
     var col = t.down ? '#666' : (t.kind === 'pc' ? '#2fa84f' : t.kind === 'ally' ? '#3a7bd5' : '#c43a2f');
     var conds = (t.conds || []).filter(Boolean);
-    if (conds.length) {             // a condition glows round the piece in its colour; the letters say which
+    if (conds.length && !stand) {             // a condition glows round the piece in its colour; the letters say which
       el('circle', { r: 44, fill: 'none', stroke: COND[lc(conds[0])] || '#e2b955', 'stroke-width': 9, filter: 'url(#condglow)', class: 'glow' }, g);
     }
     if (stand) {                    // a 3D standee is the piece: here only a hit area and what floats over it
@@ -688,7 +688,9 @@
     drawArea();
     if (standees()) painter.setTokens(S.tokens.map(function (t) {
       var art = portraits[lc(t.name)] ? t.name : (portraits[lc(baseName(t.name))] ? baseName(t.name) : '');
-      return { id: t.id, name: t.name, kind: t.kind, x: t.x, y: t.y, down: t.down, label: t.label, art: art ? '/portrait/' + encodeURIComponent(slug(art)) : '' };
+      var cs = (t.conds || []).filter(Boolean);
+      return { id: t.id, name: t.name, kind: t.kind, x: t.x, y: t.y, down: t.down, label: t.label, art: art ? '/portrait/' + encodeURIComponent(slug(art)) : '',
+        rings: [sel && sel.id === t.id ? '#ffffff' : (S.turn && lc(S.turn) === lc(t.name) ? '#ffd75e' : ''), cs.length ? (COND[lc(cs[0])] || '#e2b955') : ''] };
     }));
     S.tokens.forEach(function (t) { if (!(drag && drag.t.id === t.id)) layerTok.appendChild(tokenNode(t)); });
     if (drag) layerTok.appendChild(drag.node);                      // the lifted token on top

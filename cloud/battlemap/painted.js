@@ -852,15 +852,23 @@ export function makePainter(THREE, canvas, onFail) {
     const c = document.createElement('canvas'); c.width = 128; c.height = 352;
     const g = c.getContext('2d');
     g.fillStyle = '#' + new THREE.Color(col).multiplyScalar(0.55).getHexString(); g.fillRect(0, 0, 128, 352);
-    g.fillStyle = '#fff'; g.font = 'bold ' + ((label || '?').length > 2 ? 52 : 72) + 'px Arial'; g.textAlign = 'center'; g.fillText(label || '?', 64, 130);
+    // The card is drawn tall but seen squashed (about 64 wide by 80 high on screen), so everything painted on it is
+    // stretched upright by the same amount to come out in its true shape.
+    const SQ = (352 / 128) * (64 / (STAND_H * LEAN)), PIC_H = Math.round(128 * SQ), BAND = 352 - PIC_H;
+    const word = (txt, px, y) => { g.save(); g.translate(64, y); g.scale(1, SQ); g.fillStyle = '#fff'; g.font = 'bold ' + px + 'px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 0, 0); g.restore(); };
+    word(label || '?', (label || '?').length > 2 ? 44 : 60, 176);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
     const front = tex;
     const both = { back: tex, front };
     if (url) {
       const img = new Image();
       img.onload = () => {
-        const s = Math.max(128 / img.width, 352 / img.height), w = img.width * s, h = img.height * s;     // cover, like a sticker
-        g.drawImage(img, (128 - w) / 2, (352 - h) / 2, w, h); tex.needsUpdate = true; front.needsUpdate = true; draw();
+        // the whole picture, uncropped, fills the card's width; the strip left under it carries the label
+        const side = Math.min(img.width, img.height);
+        g.fillStyle = '#' + new THREE.Color(col).multiplyScalar(0.55).getHexString(); g.fillRect(0, 0, 128, 352);
+        g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, PIC_H);
+        if (label && BAND > 20) word(label, label.length > 2 ? 22 : 26, PIC_H + BAND / 2);
+        tex.needsUpdate = true; front.needsUpdate = true; draw();
       };
       img.src = url;
     }
@@ -872,6 +880,10 @@ export function makePainter(THREE, canvas, onFail) {
   const baseGeo = cyl(27, 30, 6, 24), cardGeo = new THREE.BoxGeometry(STAND_W, 5, STAND_H);
   cardGeo.translate(0, 0, STAND_H / 2 + 5);
   const bevelGeo = cyl(24, 26, 3, 24);
+  // whose turn it is, who is picked, who has a condition: a bright band on the ground round the base, not a circle
+  // drawn over the piece
+  const ringGeos = [new THREE.RingGeometry(31, 38, 48), new THREE.RingGeometry(40, 45, 48)];
+  const ringMesh = (i) => { const m = new THREE.Mesh(ringGeos[i], new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false })); m.position.z = 1.5 + i * 0.2; m.visible = false; m.layers.set(1); m.renderOrder = 2; return m; };
   function setTokens(list) {
     const seen = {};
     (list || []).forEach(t => {
@@ -892,8 +904,9 @@ export function makePainter(THREE, canvas, onFail) {
         const ghost = new THREE.Mesh(cardGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthFunc: THREE.GreaterDepth, depthWrite: false }));
         ghost.renderOrder = 4; ghost.layers.set(1);
         const tilt = new THREE.Group(); tilt.add(card, ghost);
-        grp.add(base, rim, tilt); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; tilt.scale.z = LEAN / rise; scene.add(grp);
-        s = standees[t.id] = { grp, tilt, card, ghost, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
+        const rings = [ringMesh(0), ringMesh(1)];
+        grp.add(base, rim, tilt, rings[0], rings[1]); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; tilt.scale.z = LEAN / rise; scene.add(grp);
+        s = standees[t.id] = { rings, grp, tilt, card, ghost, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
       }
       const key = [t.name, t.label, t.art || '', col].join('|');
       if (s.key !== key) {
@@ -903,6 +916,7 @@ export function makePainter(THREE, canvas, onFail) {
         s.face.needsUpdate = s.faceF.needsUpdate = true;
       }
       s.down = !!t.down;
+      s.rings.forEach((m, i) => { const c = (t.rings || [])[i]; m.visible = !!c; if (c) m.material.color.set(c); });
       if (!s.drag && (Math.abs(s.x - wx) > 1 || Math.abs(s.y - wy) > 1)) {      // moved: hop to the new square
         s.from = [s.grp.position.x, s.grp.position.y]; s.x = wx; s.y = wy; s.hop = performance.now() / 1000;
       }
