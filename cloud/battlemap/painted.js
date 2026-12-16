@@ -211,6 +211,7 @@ export function makePainter(THREE, canvas, onFail) {
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000);
   const CAMZ = 3000;
   cam.position.set(0, 0, CAMZ); cam.up.set(0, 1, 0); cam.lookAt(0, 0, 0);
+  cam.layers.enable(1);                                 // layer 1: things that lie on or glow over the ground, and are not mirrored in water
   const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
   hemi.position.set(0, 0, 1);
   scene.add(hemi);
@@ -276,7 +277,7 @@ export function makePainter(THREE, canvas, onFail) {
             vec2 dnUv = gl_FragCoord.xy / uRes; dnUv.x = 1.0 - dnUv.x;
             vec4 dnRf = texture2D(uRefl, dnUv + gRip * vec2(-0.05, 0.05));
             dnSeen = dnRf.a * dnOpen;
-            outgoingLight = mix(outgoingLight, dnRf.rgb / max(dnRf.a, 0.001) * 0.85 + outgoingLight * 0.25, dnSeen * 0.72);
+            outgoingLight = mix(outgoingLight, min(dnRf.rgb, vec3(1.0)) * 0.85 + outgoingLight * 0.25, dnSeen * 0.72);
           }
           float dnSp = dnN(vP * 0.16 + gRip * 9.0 + uTime * vec2(0.55, 0.35)) * dnN(vP * 0.21 - gRip * 7.0 - uTime * vec2(0.45, 0.6) + 9.0);
           float dnBand = smoothstep(0.35, 0.7, dnF(vP * 0.004 + vec2(uTime * 0.015, 0.0)));
@@ -583,8 +584,106 @@ export function makePainter(THREE, canvas, onFail) {
     g.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(n), 1));
     const m = new THREE.ShaderMaterial({ vertexShader: PT_VS, fragmentShader: PT_FS, uniforms: { uTex: { value: glowTex } }, transparent: true,
       depthWrite: false, blending: dark ? THREE.NormalBlending : THREE.AdditiveBlending });
-    const p = new THREE.Points(g, m); p.frustumCulled = false; scene.add(p);
+    const p = new THREE.Points(g, m); p.frustumCulled = false; p.layers.set(1); scene.add(p);
     return p;
+  }
+  // ── effect pieces after the looks in ultra-elements (Ian Cadle, MIT), rewritten small for this map ──
+  // Its engine draws through its own multi-pass renderer, so nothing is copied: these keep the ideas. A shock
+  // ring that grows like a blast wave with a sharp front and a soft wake; a casting circle drawn on the ground
+  // while a spell gathers; lightning as a jagged channel with branches that re-strikes down the same path.
+  const QUAD_VS = 'varying vec2 vQ; void main() { vQ = position.xy * 2.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+  const groundQuad = new THREE.PlaneGeometry(1, 1);
+  function flatMat(fs, uniforms) {
+    return new THREE.ShaderMaterial({ vertexShader: QUAD_VS, fragmentShader: fs, uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  }
+  const RING_FS = `uniform vec3 uCol; uniform float uR; uniform float uTh; uniform float uE; varying vec2 vQ;
+    void main() { float x = (length(vQ) - uR) / (0.5 * uTh), prof = exp(-x * x * (x > 0.0 ? 6.0 : 0.8));
+      gl_FragColor = vec4(uCol * prof * uE + vec3(1.0) * prof * prof * prof * uE * 0.2, 1.0); }`;
+  // radius r0 -> r1 following r ~ t^0.4 (a blast wave slows as it spreads); the glow dies away as (1 - x)^3
+  function shockRing(c, at, r0, r1, dur, col, power) {
+    const u = { uCol: { value: col.clone() }, uR: { value: 0 }, uTh: { value: 0.2 }, uE: { value: 0 } };
+    const m = new THREE.Mesh(groundQuad, flatMat(RING_FS, u)); m.position.set(c.x, c.y, 1.6); m.scale.setScalar(r1 * 2.4); m.visible = false; m.layers.set(1); scene.add(m);
+    return { end: at + dur, tick(t) { const x = (t - at) / dur; m.visible = x > 0 && x < 1; if (!m.visible) return;
+        u.uR.value = (r0 + (r1 - r0) * Math.pow(x, 0.4)) / (r1 * 1.2); u.uTh.value = 0.30 * (0.5 + 0.5 * x); u.uE.value = power * Math.pow(1 - x, 3); },
+      done() { scene.remove(m); m.material.dispose(); } };
+  }
+  const SIGIL_FS = `uniform vec3 uCol; uniform float uRot; uniform float uN; uniform float uDraw; uniform float uA; varying vec2 vQ;
+    float ln(float d, float w) { return smoothstep(w, 0.0, abs(d)); }
+    void main() { float r = length(vQ); if (r > 1.0) discard; float a = atan(vQ.y, vQ.x), w = 0.016, s = 0.0;
+      s += ln(r - 0.95, w) + ln(r - 0.84, w * 0.7) + ln(r - 0.40, w);
+      float k = (a + uRot) / 6.2832 * 28.0, h = fract(sin(floor(k) * 91.7) * 4375.5);                 // marks round the rim
+      s += step(0.86, r) * step(r, 0.93) * step(0.3, h) * ln(fract(k) - 0.5, 0.1 + 0.22 * h) * 0.8;
+      float sec = 6.2832 / uN, inr = 0.84 * cos(sec * 0.5);                                         // two turning figures inside
+      s += (ln(r * cos(mod(a - uRot * 0.6, sec) - sec * 0.5) - inr, w) + ln(r * cos(mod(a + uRot * 0.6 + sec * 0.5, sec) - sec * 0.5) - inr, w)) * step(r, 0.85);
+      float glow = exp(-abs(r - 0.95) * 16.0) * 0.3 + exp(-r * 3.0) * 0.12;
+      float pen = step(fract((a + 3.1416) / 6.2832), uDraw);                                        // drawn round, like a pen
+      gl_FragColor = vec4((uCol * (s * 1.2 + glow) + vec3(1.0) * s * s * s * 0.5) * pen * uA, 1.0); }`;
+  const SIGIL_N = { fire: 3, cold: 6, lightning: 4, thunder: 4, radiant: 8, healing: 8, necrotic: 5, poison: 5, acid: 5, psychic: 7, force: 4 };
+  // shown from the moment the spell is called until it lands: `lead` seconds of gathering before t = 0
+  function sigil(c, radius, col, type, lead, hold) {
+    const u = { uCol: { value: col.clone() }, uRot: { value: 0 }, uN: { value: SIGIL_N[type] || 5 }, uDraw: { value: 0 }, uA: { value: 0 } };
+    const m = new THREE.Mesh(groundQuad, flatMat(SIGIL_FS, u)); m.position.set(c.x, c.y, 1.2); m.scale.setScalar(radius * 2); m.layers.set(1); scene.add(m);
+    return { end: hold + 0.5, tick(t) { const g = Math.min(1, Math.max(0, (t + lead) / Math.max(0.15, lead * 0.8)));
+        u.uDraw.value = g; u.uRot.value = (t + lead) * 0.9; u.uA.value = (t < hold ? 0.55 + 0.45 * g : Math.max(0, 1 - (t - hold) / 0.5)) * 0.6; m.visible = u.uA.value > 0.001; },
+      done() { scene.remove(m); m.material.dispose(); } };
+  }
+  // Lightning after Reed & Wyvill: the straight line a -> b pushed sideways by several octaves of lattice noise
+  // (each octave is one level of midpoint displacement), pinned at both ends. Branches leave the channel and
+  // wander with a free tip. A re-strike keeps the channel and redraws the branches.
+  const eye = new THREE.Vector3(0, 0, 1);                 // toward the viewer (set with the view), so ribbons face them
+  const BOLT_FS = 'uniform vec3 uCol; uniform float uE; varying float vV; void main() { float k = 1.0 - abs(vV); gl_FragColor = vec4(uCol * k * k * uE, 1.0); }';
+  const BOLT_VS = 'attribute float aV; varying float vV; void main() { vV = aV; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+  function boltPath(a, b, seed, segs, jag, free) {
+    const d = b.clone().sub(a), L = d.length(), dir = d.clone().normalize();
+    const u = new THREE.Vector3().crossVectors(dir, Math.abs(dir.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize(), v = new THREE.Vector3().crossVectors(dir, u);
+    const h = (i, k) => rnd(i * 12.9 + k * 78.2 + seed * 3.3) * 2 - 1;
+    const noise = (x, k) => { const i = Math.floor(x), f = x - i; return h(i, k) * (1 - f) + h(i + 1, k) * f; };
+    const out = [];
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs, env = Math.sqrt(Math.sin(Math.PI * (free ? t / 2 : t)));
+      let n1 = 0, n2 = 0, g = 1;
+      for (let k = 0; k < 6; k++) { n1 += g * noise(t * 2 * (1 << k) + k * 17.0, k); n2 += g * noise(t * 2 * (1 << k) + k * 31.0, k + 9); g *= 0.55; }
+      out.push(a.clone().addScaledVector(d, t).addScaledVector(u, n1 * L * jag * env).addScaledVector(v, n2 * L * jag * env));
+    }
+    return out;
+  }
+  function bolt(a, b, at, col, width) {
+    const strands = 7, SEG = [72, 18, 18, 18, 18, 18, 18], total = SEG.reduce((x, y) => x + y, 0);
+    const mk = (w, c, e) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(total * 6 * 3), 3));
+      g.setAttribute('aV', new THREE.BufferAttribute(new Float32Array(total * 6), 1));
+      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: BOLT_VS, fragmentShader: BOLT_FS, uniforms: { uCol: { value: c }, uE: { value: 0 } },
+        transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+      m.frustumCulled = false; m.visible = false; m.renderOrder = 5; scene.add(m); return { m, w, e };
+    };
+    const glow = mk(width * 5, col.clone(), 0.55); glow.m.layers.set(1);
+    const core = mk(width, new THREE.Color(1, 1, 1).lerp(col, 0.25), 1.6);
+    const seed = Math.random() * 1000; let struck = -1;
+    function build(n) {
+      const main = boltPath(a, b, seed, SEG[0], 0.085, false), paths = [[main, 1]];
+      const L = a.distanceTo(b), dir = b.clone().sub(a).normalize();
+      for (let k = 1; k < strands; k++) {                  // branches: from a point on the channel, off to one side
+        const r = (j) => rnd(seed + n * 7.7 + k * 13.1 + j), from = main[Math.floor((0.12 + 0.7 * r(1)) * SEG[0])];
+        const off = new THREE.Vector3(r(2) - 0.5, r(3) - 0.5, r(4) - 0.5).normalize().multiplyScalar(0.8).add(dir).normalize();
+        paths.push([boltPath(from, from.clone().addScaledVector(off, L * (0.14 + 0.22 * r(5))), seed + k * 5 + n, SEG[k], 0.16, true), 0.45]);
+      }
+      for (const layer of [glow, core]) {
+        const pos = layer.m.geometry.attributes.position, av = layer.m.geometry.attributes.aV; let o = 0;
+        for (const [pts, thin] of paths) for (let i = 0; i < pts.length - 1; i++) {
+          const p = pts[i], q = pts[i + 1], side = new THREE.Vector3().subVectors(q, p).cross(eye).normalize().multiplyScalar(layer.w * thin * 0.5);
+          const c = [[p, -1], [q, -1], [q, 1], [p, -1], [q, 1], [p, 1]];
+          for (const [w, sgn] of c) { pos.setXYZ(o, w.x + side.x * sgn, w.y + side.y * sgn, w.z + side.z * sgn); av.setX(o, sgn); o++; }
+        }
+        pos.needsUpdate = av.needsUpdate = true;
+      }
+    }
+    return { end: at + 0.75, tick(t) { const x = t - at, on = x > 0 && x < 0.75; glow.m.visible = core.m.visible = on; if (!on) return;
+        const n = Math.min(3, Math.floor(x / 0.09));        // four strokes down the same channel, then the glow cools
+        if (n !== struck) { struck = n; build(n); }
+        const flick = x < 0.36 ? 0.55 + 0.45 * Math.pow(1 - (x % 0.09) / 0.09, 2) : Math.max(0, 1 - (x - 0.36) / 0.39);
+        glow.m.material.uniforms.uE.value = glow.e * flick; core.m.material.uniforms.uE.value = core.e * flick * (x < 0.36 ? 1 : flick); },
+      done() { for (const l of [glow, core]) { scene.remove(l.m); l.m.geometry.dispose(); l.m.material.dispose(); } } };
   }
   const cellPos = (c, z) => new THREE.Vector3(c[0] * CELL + 50, -(c[1] * CELL + 50), z === undefined ? 40 : z);
   // Each effect is a list of particles with a start time, a life, a start and a velocity; one update moves them all.
@@ -649,16 +748,33 @@ export function makePainter(THREE, canvas, onFail) {
         add(Math.random() * 0.8, 0.8 + 0.4 * Math.random(), b.clone().add(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, -35)), new THREE.Vector3(-Math.sin(ang) * 40, Math.cos(ang) * 40, 90 + 40 * Math.random()), 12 + 10 * Math.random(), i % 3); }
       landAt = 0.3; end = 1.6;
     }
+    // the pieces above, by shape and damage type
+    const extra = [], lead = Math.max(0, t0 - performance.now() / 1000), flat = (v) => new THREE.Vector3(v.x, v.y, 0);
+    const lit = ev.type === 'lightning';
+    if (shape === 'burst' || (shape === 'projectile' && ev.then === 'burst')) {
+      if (!dark) { extra.push(shockRing(flat(b), landAt, size * 0.15, size * 1.15, 0.7, cols[1], 0.8)); if (ev.type === 'thunder' || ev.type === 'force') extra.push(shockRing(flat(b), landAt + 0.12, size * 0.1, size * 1.4, 0.9, cols[0], 0.5)); }
+      extra.push(sigil(flat(b), size, cols[1], ev.type, lead, landAt));
+      if (lit) extra.push(bolt(b.clone().setZ(1100), flat(b), landAt, cols[1], 7));
+    } else if (shape === 'aura') extra.push(sigil(flat(b), size, cols[1], ev.type, lead, 2.2));
+    else if (shape === 'touch' || shape === 'glow') extra.push(sigil(flat(b), CELL * 0.6, cols[1], ev.type, lead, 1.0));
+    else if (shape === 'projectile' && !dark) extra.push(shockRing(flat(b), landAt, 8, CELL * 0.7, 0.45, cols[1], 1.2));
+    if (lit && (shape === 'line' || shape === 'beam' || shape === 'projectile')) {
+      const dir = b.clone().sub(a); if (shape === 'line') { dir.z = 0; if (dir.lengthSq() < 1) dir.set(0, -1, 0); dir.normalize().multiplyScalar(size); }
+      extra.push(bolt(a, a.clone().add(dir), shape === 'projectile' ? Math.max(0, landAt - 0.1) : 0.05, cols[1], 6));
+    }
+    if (shape === 'cone' || shape === 'line') extra.push(sigil(flat(a), CELL * 0.55, cols[1], ev.type, lead, 0.5));
+    for (const x of extra) end = Math.max(end, x.end);
     const pts = particles(P.length, dark);
     const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: cols[1], transparent: true, blending: dark ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
-    flash.position.copy(shape === 'cone' || shape === 'line' ? a : b); scene.add(flash);
+    flash.position.copy(shape === 'cone' || shape === 'line' ? a : b); flash.layers.set(1); scene.add(flash);
     const light = pool[pool.length - 1 - (effects.length % 3)];
-    const fx = { ev, t0, P, pts, flash, light, end, landAt, decal: false,
-      done() { scene.remove(pts); pts.geometry.dispose(); pts.material.dispose(); scene.remove(flash); flash.material.dispose(); } };
+    const fx = { ev, t0, P, pts, flash, light, end, landAt, decal: false, extra,
+      done() { for (const x of extra) x.done(); scene.remove(pts); pts.geometry.dispose(); pts.material.dispose(); scene.remove(flash); flash.material.dispose(); } };
     effects.push(fx);
     return fx;
   }
   function tickEffect(fx, now) {
+    for (const x of fx.extra) x.tick(now - fx.t0);
     const t = now - fx.t0, g = fx.pts.geometry, pos = g.attributes.position, col = g.attributes.aCol, sz = g.attributes.aSize, al = g.attributes.aA;
     const dpr = 2.3 * renderer.domElement.height / Math.max(1, cam.top - cam.bottom);    // sizes are in map units, so effects scale with zoom
     fx.P.forEach((q, i) => {
@@ -966,6 +1082,7 @@ export function makePainter(THREE, canvas, onFail) {
     // foreshortened about the middle of the map and heights show more (view.p: 0 looking down, more = lower)
     const tp = view.p || 0, cp = Math.cos(tp); rise = Math.max(LEAN, Math.sin(tp));
     // pieces turn to face the players, and keep the same height on screen at any tilt
+    eye.set(0, -rise, cp).normalize().applyAxisAngle(new THREE.Vector3(0, 0, 1), r);
     camTurn = r; for (const id in standees) { standees[id].grp.rotation.z = r; standees[id].tilt.scale.z = LEAN / rise; }
     const shear = new THREE.Matrix4().set(1, 0, 0, 0, 0, cp, rise, rise * CAMZ + (1 - cp) * cy, 0, 0, 1, 0, 0, 0, 0, 1);
     cam.projectionMatrix.multiply(shear);
@@ -992,7 +1109,7 @@ export function makePainter(THREE, canvas, onFail) {
       for (const f of fires) tickFire(f, t, dt);
       for (let i = effects.length - 1; i >= 0; i--) {
         const fx = effects[i];
-        if (t < fx.t0) { busy = true; continue; }
+        if (t < fx.t0) { for (const x of fx.extra) x.tick(t - fx.t0); busy = true; continue; }
         if (!tickEffect(fx, t)) { if (fx.lit) fx.light.intensity = 0; fx.done(); effects.splice(i, 1); } else busy = true;
       }
       for (const d of decals) d.m.material.opacity = d.base * Math.max(0, 1 - (t - d.born) / 90);     // about 15 rounds
