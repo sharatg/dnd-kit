@@ -638,7 +638,7 @@ export function makePainter(THREE, canvas, onFail) {
     picCache[key] = both;
     return both;
   }
-  let camTurn = 0;
+  let camTurn = 0, rise = LEAN;
   const standees = {};       // id -> {grp, card, base, x, y, hop, shake, tiltX, tiltY, vx, vy, lift, mats}
   const baseGeo = cyl(27, 30, 6, 24), cardGeo = new THREE.BoxGeometry(STAND_W, 5, STAND_H);
   cardGeo.translate(0, 0, STAND_H / 2 + 5);
@@ -659,7 +659,7 @@ export function makePainter(THREE, canvas, onFail) {
         const rim = new THREE.Mesh(bevelGeo, new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.6 })); rim.position.z = 6.5;
         [card, base, rim].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
         const tilt = new THREE.Group(); tilt.add(card);
-        grp.add(base, rim, tilt); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; scene.add(grp);
+        grp.add(base, rim, tilt); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; tilt.scale.z = LEAN / rise; scene.add(grp);
         s = standees[t.id] = { grp, tilt, card, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
       }
       const key = [t.name, t.label, t.art || '', col].join('|');
@@ -846,9 +846,13 @@ export function makePainter(THREE, canvas, onFail) {
     cam.position.set(cx - cx * Math.cos(r) + cy * Math.sin(r), cy - cx * Math.sin(r) - cy * Math.cos(r), CAMZ);
     cam.rotation.set(0, 0, r);
     cam.updateMatrixWorld();
-    if (r !== camTurn) { camTurn = r; for (const id in standees) standees[id].grp.rotation.z = r; }
     cam.updateProjectionMatrix();
-    const shear = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, LEAN, LEAN * CAMZ, 0, 0, 1, 0, 0, 0, 0, 1);
+    // tilting the board: the same as an orthographic camera lowered toward the table edge. The ground is
+    // foreshortened about the middle of the map and heights show more (view.p: 0 looking down, more = lower)
+    const tp = view.p || 0, cp = Math.cos(tp); rise = Math.max(LEAN, Math.sin(tp));
+    // pieces turn to face the players, and keep the same height on screen at any tilt
+    camTurn = r; for (const id in standees) { standees[id].grp.rotation.z = r; standees[id].tilt.scale.z = LEAN / rise; }
+    const shear = new THREE.Matrix4().set(1, 0, 0, 0, 0, cp, rise, rise * CAMZ + (1 - cp) * cy, 0, 0, 1, 0, 0, 0, 0, 1);
     cam.projectionMatrix.multiply(shear);
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
     draw();

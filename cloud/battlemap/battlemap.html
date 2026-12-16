@@ -126,7 +126,7 @@
   <div id="board">
     <canvas id="paint" hidden></canvas>
     <svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
-    <div id="zoom"><button class="btn" id="zin" aria-label="Zoom in">+</button><button class="btn" id="zout" aria-label="Zoom out">−</button><button class="btn" id="zfit" aria-label="Show the whole map">⤢</button><button class="btn" id="spin" hidden aria-label="Turn the board: hold and slide left or right. Tap to turn it back.">⟳</button><button class="btn" id="ruler" aria-label="Measure a distance" aria-pressed="false">📏</button></div>
+    <div id="zoom"><button class="btn" id="zin" aria-label="Zoom in">+</button><button class="btn" id="zout" aria-label="Zoom out">−</button><button class="btn" id="zfit" aria-label="Show the whole map">⤢</button><button class="btn" id="spin" hidden aria-label="Look round the board: hold and slide left or right to swing round it, up or down to tilt. Tap for the table view or back to the top view.">⟳</button><button class="btn" id="ruler" aria-label="Measure a distance" aria-pressed="false">📏</button></div>
     <div id="empty">Loading the map…</div>
     <div id="aim" hidden><span id="aimtxt"></span><button class="btn" id="aimok" hidden>✓ Cast</button><button class="btn" id="aimx">✕ Cancel</button></div>
     <div id="toast"></div>
@@ -155,7 +155,7 @@
   if (EMBED === 'pad') document.getElementById('back').hidden = false;
 
   var S = null, sel = null, reach = null, busy = false, mapKey = '';
-  var view = { s: 1, x: 0, y: 0, r: 0, cx: 0, cy: 0 }, userMoved = false;   // r: the board turned (radians, clockwise) about (cx, cy)     // screen = world * s + (x, y)
+  var view = { s: 1, x: 0, y: 0, r: 0, p: 0, cx: 0, cy: 0 }, userMoved = false;   // r: swung round the board (radians) about (cx, cy); p: tilted down toward the table (0 = from above)     // screen = world * s + (x, y)
   var world, layerBoard, layerReach, layerPath, layerTok;
   var drag = null;                                        // a hero being dragged
   var pins = {};                                          // pointers down: id -> [x, y]
@@ -250,36 +250,40 @@
   }
   function applyView() {
     var ws = worldSize(); view.cx = ws[0] / 2; view.cy = ws[1] / 2;
-    if (!(painter && paintState === 'on')) view.r = 0;                  // only the painted map turns
+    if (!(painter && paintState === 'on')) view.r = view.p = 0;         // only the painted map turns and tilts
     document.getElementById('spin').hidden = !(painter && paintState === 'on');
+    var m = lin();
     if (world) world.setAttribute('transform', 'translate(' + view.x + ' ' + view.y + ') scale(' + view.s + ')' +
-      (view.r ? ' rotate(' + turnDeg() + ' ' + view.cx + ' ' + view.cy + ')' : ''));
+      (view.r || view.p ? ' translate(' + view.cx + ' ' + view.cy + ') matrix(' + m.join(' ') + ' 0 0) translate(' + (-view.cx) + ' ' + (-view.cy) + ')' : ''));
     if (painter && paintState === 'on') painter.setView(view, BW, BH);
   }
-  // The turn dial: hold it and slide left or right to swing round the board with one finger (or the mouse);
-  // a quick tap turns the board back to how it started.
+  // The view dial: hold it and slide. Left and right swing round the board, about the upright through its
+  // middle; up and down lower the eye from straight above toward the table edge. A quick tap goes from the
+  // top view to the table view, and from anywhere else back to the top view.
+  var TILT = 0.92, TILT_MAX = 1.1;
   (function () {
     var b = document.getElementById('spin'), st = null, anim = 0;
-    function setTurn(r) { view.r = r; applyView(); if (S && S.map) drawTokens(); b.classList.toggle('on', Math.abs(r) > 0.01); }
+    function setLook(r, p) { view.r = r; view.p = Math.max(0, Math.min(TILT_MAX, p)); applyView(); if (S && S.map) drawTokens(); b.classList.toggle('on', Math.abs(r) > 0.01 || view.p > 0.01); }
     b.addEventListener('pointerdown', function (ev) {
       ev.preventDefault(); ev.stopPropagation(); cancelAnimationFrame(anim);
       try { b.setPointerCapture(ev.pointerId); } catch (_) {}
-      st = { x: ev.clientX, r: view.r, moved: false };
+      st = { x: ev.clientX, y: ev.clientY, r: view.r, p: view.p, moved: false };
     });
     b.addEventListener('pointermove', function (ev) {
       if (!st) return;
-      var dx = ev.clientX - st.x;
-      if (Math.abs(dx) > 6) st.moved = true;
-      if (st.moved) setTurn(st.r + dx * 0.012);
+      var dx = ev.clientX - st.x, dy = ev.clientY - st.y;
+      if (Math.abs(dx) + Math.abs(dy) > 6) st.moved = true;
+      if (st.moved) setLook(st.r + dx * 0.012, st.p - dy * 0.008);
     });
     function end() {
       if (!st) return;
       var tap = !st.moved; st = null;
       if (!tap) return;
-      var from = Math.atan2(Math.sin(view.r), Math.cos(view.r)), t0 = performance.now();      // the short way home
+      var r0 = Math.atan2(Math.sin(view.r), Math.cos(view.r)), p0 = view.p, t0 = performance.now();      // the short way home
+      var flat = Math.abs(r0) < 0.01 && p0 < 0.01, r1 = flat ? 0.5 : 0, p1 = flat ? TILT : 0;
       (function step() {
-        var k = Math.min(1, (performance.now() - t0) / 350), e = 1 - Math.pow(1 - k, 3);
-        setTurn(from * (1 - e));
+        var k = Math.min(1, (performance.now() - t0) / 450), e = 1 - Math.pow(1 - k, 3);
+        setLook(r0 + (r1 - r0) * e, p0 + (p1 - p0) * e);
         if (k < 1) anim = requestAnimationFrame(step);
       })();
     }
@@ -292,13 +296,16 @@
     userMoved = true; clampView(); applyView();
   }
   function local(ev) { var r = svg.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }
-  function turnDeg() { return view.r * 180 / Math.PI; }
-  function upright() { return view.r ? ' rotate(' + (-turnDeg()) + ')' : ''; }       // keeps a piece's bars and letters level when the board is turned
+  // The ground as the screen shows it: swung round by view.r, then foreshortened by the tilt.
+  function lin() { var c = Math.cos(view.r), n = Math.sin(view.r), k = Math.cos(view.p); return [c, k * n, -n, k * c]; }
+  function unlin() { var m = lin(), d = m[0] * m[3] - m[1] * m[2]; return [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d]; }
+  // keeps a piece's bars and letters level and full height however the board is turned or tilted
+  function upright() { return view.r || view.p ? ' matrix(' + unlin().map(function (v) { return v.toFixed(5); }).join(' ') + ' 0 0)' : ''; }
   function toWorld(sx, sy) {
     var qx = (sx - view.x) / view.s, qy = (sy - view.y) / view.s;
-    if (!view.r) return [qx, qy];
-    var c = Math.cos(-view.r), n = Math.sin(-view.r), dx = qx - view.cx, dy = qy - view.cy;
-    return [view.cx + dx * c - dy * n, view.cy + dx * n + dy * c];
+    if (!view.r && !view.p) return [qx, qy];
+    var u = unlin(), dx = qx - view.cx, dy = qy - view.cy;
+    return [view.cx + u[0] * dx + u[2] * dy, view.cy + u[1] * dx + u[3] * dy];
   }
   function cellAt(sx, sy) { var w = toWorld(sx, sy); return [Math.floor(w[0] / C), Math.floor(w[1] / C)]; }
   function onMap(x, y) { return S && S.map && x >= 0 && y >= 0 && x < S.map.cols && y < S.map.rows; }
