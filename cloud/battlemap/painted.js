@@ -702,7 +702,7 @@ export function makePainter(THREE, canvas, onFail) {
       }
       for (let i = 0; i < 26; i++) {                         // the fireball itself: big soft blooms that swell and fade
         const ang = Math.random() * 6.283, rr = r * 0.75 * Math.sqrt(Math.random());
-        add(t + Math.random() * 0.1, 0.45 + 0.35 * Math.random(), c.clone().add(new THREE.Vector3(Math.cos(ang) * rr, Math.sin(ang) * rr, 0)), new THREE.Vector3(R() * 30, R() * 30, 50), r * (0.35 + 0.3 * Math.random()), i % 2);
+        add(t + Math.random() * 0.1, 0.45 + 0.35 * Math.random(), c.clone().add(new THREE.Vector3(Math.cos(ang) * rr, Math.sin(ang) * rr, 0)), new THREE.Vector3(R() * 30, R() * 30, 50), r * (0.26 + 0.22 * Math.random()), i % 2);
       }
       for (let i = 0; i < 30; i++) add(t + 0.15 + Math.random() * 0.3, 1.2 + Math.random(), c.clone().add(new THREE.Vector3(R() * r, R() * r, 0)), new THREE.Vector3(R() * 20, R() * 20, 40 + 40 * Math.random()), 18 + 14 * Math.random(), 2);
       end = Math.max(end, t + 1.6);
@@ -787,7 +787,7 @@ export function makePainter(THREE, canvas, onFail) {
     pos.needsUpdate = col.needsUpdate = sz.needsUpdate = al.needsUpdate = true;
     const lt = t - fx.landAt, fl = lt > 0 ? Math.max(0, 1 - lt / 0.6) : 0;
     const sweep = fx.ev.shape === 'cone' || fx.ev.shape === 'line' || fx.ev.shape === 'aura';      // these have no single blast: a small flare at the caster
-    fx.flash.material.opacity = fl * (sweep ? 0.5 : 0.75);
+    fx.flash.material.opacity = fl * (sweep ? 0.4 : 0.42);
     fx.flash.scale.setScalar((sweep ? 2.2 : Math.min(6, Math.max(1, fx.ev.size || 3)) * (1.5 + 1.2 * lt)) * CELL);
     if (lt > 0 && fl > 0 && !DARK[fx.ev.type]) { fx.light.position.copy(fx.flash.position); fx.light.position.z = 80; fx.light.color.copy(fx.flash.material.color); fx.light.intensity = (sweep ? 700 : 1500) * fl; fx.light.distance = 700; fx.lit = true; }
     if (lt > 0 && !fx.decal) { fx.decal = true; leaveMark(fx.ev); const w = cellPos(fx.ev.to, 0); splash(w.x, -w.y, 1.8); }
@@ -862,13 +862,17 @@ export function makePainter(THREE, canvas, onFail) {
         const base = new THREE.Mesh(baseGeo, edge); base.position.z = 3.5;
         const rim = new THREE.Mesh(bevelGeo, new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.6 })); rim.position.z = 6.5;
         [card, base, rim].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
-        const tilt = new THREE.Group(); tilt.add(card);
+        // where a tree, a wall or another piece stands in front, the piece still shows through as a flat shape
+        // in its side's colour: drawn only where something nearer has already been drawn
+        const ghost = new THREE.Mesh(cardGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthFunc: THREE.GreaterDepth, depthWrite: false }));
+        ghost.renderOrder = 4; ghost.layers.set(1);
+        const tilt = new THREE.Group(); tilt.add(card, ghost);
         grp.add(base, rim, tilt); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; tilt.scale.z = LEAN / rise; scene.add(grp);
-        s = standees[t.id] = { grp, tilt, card, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
+        s = standees[t.id] = { grp, tilt, card, ghost, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
       }
       const key = [t.name, t.label, t.art || '', col].join('|');
       if (s.key !== key) {
-        s.key = key; s.edge.color.setHex(col);
+        s.key = key; s.edge.color.setHex(col); s.ghost.material.color.setHex(col).multiplyScalar(1.5);
         const pic = picFor(t.name, t.label, t.art, col);
         s.face.map = s.face.emissiveMap = pic.back; s.faceF.map = s.faceF.emissiveMap = pic.front;
         s.face.needsUpdate = s.faceF.needsUpdate = true;
