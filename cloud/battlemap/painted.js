@@ -638,6 +638,7 @@ export function makePainter(THREE, canvas, onFail) {
     picCache[key] = both;
     return both;
   }
+  let camTurn = 0;
   const standees = {};       // id -> {grp, card, base, x, y, hop, shake, tiltX, tiltY, vx, vy, lift, mats}
   const baseGeo = cyl(27, 30, 6, 24), cardGeo = new THREE.BoxGeometry(STAND_W, 5, STAND_H);
   cardGeo.translate(0, 0, STAND_H / 2 + 5);
@@ -658,7 +659,7 @@ export function makePainter(THREE, canvas, onFail) {
         const rim = new THREE.Mesh(bevelGeo, new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.6 })); rim.position.z = 6.5;
         [card, base, rim].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
         const tilt = new THREE.Group(); tilt.add(card);
-        grp.add(base, rim, tilt); grp.position.set(wx, wy, 0); scene.add(grp);
+        grp.add(base, rim, tilt); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; scene.add(grp);
         s = standees[t.id] = { grp, tilt, card, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
       }
       const key = [t.name, t.label, t.art || '', col].join('|');
@@ -839,6 +840,13 @@ export function makePainter(THREE, canvas, onFail) {
     // the same squares as the SVG: screen = world * s + (x, y); three's y points up, the map's down
     cam.left = -view.x / view.s; cam.right = (bw - view.x) / view.s;
     cam.top = view.y / view.s; cam.bottom = -(bh - view.y) / view.s;
+    // turning the board: the camera swings round the middle of the map (view.r, clockwise on screen), and every
+    // standee turns with it so its face stays toward the players
+    const r = view.r || 0, cx = view.cx || 0, cy = -(view.cy || 0);
+    cam.position.set(cx - cx * Math.cos(r) + cy * Math.sin(r), cy - cx * Math.sin(r) - cy * Math.cos(r), CAMZ);
+    cam.rotation.set(0, 0, r);
+    cam.updateMatrixWorld();
+    if (r !== camTurn) { camTurn = r; for (const id in standees) standees[id].grp.rotation.z = r; }
     cam.updateProjectionMatrix();
     const shear = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, LEAN, LEAN * CAMZ, 0, 0, 1, 0, 0, 0, 0, 1);
     cam.projectionMatrix.multiply(shear);
@@ -909,5 +917,5 @@ export function makePainter(THREE, canvas, onFail) {
   }
   // a first draw now finds shader problems at once
   try { renderer.compile(scene, cam); } catch (e) { fail(e && e.message || String(e)); }
-  return { setMap, setView, resize, setHeroes, dispose, renderer, setTokens, hitToken, dragToken, dropToken, play: onEvent, standH: STAND_H * LEAN };
+  return { setMap, setView, resize, setHeroes, dispose, renderer, cam, setTokens, hitToken, dragToken, dropToken, play: onEvent, standH: STAND_H * LEAN };
 }

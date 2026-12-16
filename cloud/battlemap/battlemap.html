@@ -80,6 +80,8 @@
     font-size:22px; color:#a8926a; text-align:center; padding:20px; }
   #zoom { position:absolute; right:10px; top:10px; display:flex; flex-direction:column; gap:6px; }
   #zoom #ruler.on { background:var(--gold); border-color:#fff; }
+  #zoom #spin { touch-action:none; }
+  #zoom #spin.on { background:var(--gold); border-color:#fff; }
   #zoom button { width:44px; height:44px; font-size:24px; line-height:1; padding:0; border-radius:12px; opacity:.9; }
   .turnring { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:.35 } }
@@ -124,7 +126,7 @@
   <div id="board">
     <canvas id="paint" hidden></canvas>
     <svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
-    <div id="zoom"><button class="btn" id="zin" aria-label="Zoom in">+</button><button class="btn" id="zout" aria-label="Zoom out">−</button><button class="btn" id="zfit" aria-label="Show the whole map">⤢</button><button class="btn" id="ruler" aria-label="Measure a distance" aria-pressed="false">📏</button></div>
+    <div id="zoom"><button class="btn" id="zin" aria-label="Zoom in">+</button><button class="btn" id="zout" aria-label="Zoom out">−</button><button class="btn" id="zfit" aria-label="Show the whole map">⤢</button><button class="btn" id="spin" hidden aria-label="Turn the board: hold and slide left or right. Tap to turn it back.">⟳</button><button class="btn" id="ruler" aria-label="Measure a distance" aria-pressed="false">📏</button></div>
     <div id="empty">Loading the map…</div>
     <div id="aim" hidden><span id="aimtxt"></span><button class="btn" id="aimok" hidden>✓ Cast</button><button class="btn" id="aimx">✕ Cancel</button></div>
     <div id="toast"></div>
@@ -153,7 +155,7 @@
   if (EMBED === 'pad') document.getElementById('back').hidden = false;
 
   var S = null, sel = null, reach = null, busy = false, mapKey = '';
-  var view = { s: 1, x: 0, y: 0 }, userMoved = false;     // screen = world * s + (x, y)
+  var view = { s: 1, x: 0, y: 0, r: 0, cx: 0, cy: 0 }, userMoved = false;   // r: the board turned (radians, clockwise) about (cx, cy)     // screen = world * s + (x, y)
   var world, layerBoard, layerReach, layerPath, layerTok;
   var drag = null;                                        // a hero being dragged
   var pins = {};                                          // pointers down: id -> [x, y]
@@ -247,16 +249,57 @@
     view.y = Math.min(BH - pad, Math.max(pad - h, view.y));
   }
   function applyView() {
-    if (world) world.setAttribute('transform', 'translate(' + view.x + ' ' + view.y + ') scale(' + view.s + ')');
+    var ws = worldSize(); view.cx = ws[0] / 2; view.cy = ws[1] / 2;
+    if (!(painter && paintState === 'on')) view.r = 0;                  // only the painted map turns
+    document.getElementById('spin').hidden = !(painter && paintState === 'on');
+    if (world) world.setAttribute('transform', 'translate(' + view.x + ' ' + view.y + ') scale(' + view.s + ')' +
+      (view.r ? ' rotate(' + turnDeg() + ' ' + view.cx + ' ' + view.cy + ')' : ''));
     if (painter && paintState === 'on') painter.setView(view, BW, BH);
   }
+  // The turn dial: hold it and slide left or right to swing round the board with one finger (or the mouse);
+  // a quick tap turns the board back to how it started.
+  (function () {
+    var b = document.getElementById('spin'), st = null, anim = 0;
+    function setTurn(r) { view.r = r; applyView(); if (S && S.map) drawTokens(); b.classList.toggle('on', Math.abs(r) > 0.01); }
+    b.addEventListener('pointerdown', function (ev) {
+      ev.preventDefault(); ev.stopPropagation(); cancelAnimationFrame(anim);
+      try { b.setPointerCapture(ev.pointerId); } catch (_) {}
+      st = { x: ev.clientX, r: view.r, moved: false };
+    });
+    b.addEventListener('pointermove', function (ev) {
+      if (!st) return;
+      var dx = ev.clientX - st.x;
+      if (Math.abs(dx) > 6) st.moved = true;
+      if (st.moved) setTurn(st.r + dx * 0.012);
+    });
+    function end() {
+      if (!st) return;
+      var tap = !st.moved; st = null;
+      if (!tap) return;
+      var from = Math.atan2(Math.sin(view.r), Math.cos(view.r)), t0 = performance.now();      // the short way home
+      (function step() {
+        var k = Math.min(1, (performance.now() - t0) / 350), e = 1 - Math.pow(1 - k, 3);
+        setTurn(from * (1 - e));
+        if (k < 1) anim = requestAnimationFrame(step);
+      })();
+    }
+    b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end);
+    b.addEventListener('click', function (ev) { ev.stopPropagation(); });
+  })();
   function zoomAt(f, sx, sy) {
     var s0 = view.s, s1 = Math.max(0.15, Math.min(s0 * f, 3));
     view.x = sx - (sx - view.x) * (s1 / s0); view.y = sy - (sy - view.y) * (s1 / s0); view.s = s1;
     userMoved = true; clampView(); applyView();
   }
   function local(ev) { var r = svg.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }
-  function toWorld(sx, sy) { return [(sx - view.x) / view.s, (sy - view.y) / view.s]; }
+  function turnDeg() { return view.r * 180 / Math.PI; }
+  function upright() { return view.r ? ' rotate(' + (-turnDeg()) + ')' : ''; }       // keeps a piece's bars and letters level when the board is turned
+  function toWorld(sx, sy) {
+    var qx = (sx - view.x) / view.s, qy = (sy - view.y) / view.s;
+    if (!view.r) return [qx, qy];
+    var c = Math.cos(-view.r), n = Math.sin(-view.r), dx = qx - view.cx, dy = qy - view.cy;
+    return [view.cx + dx * c - dy * n, view.cy + dx * n + dy * c];
+  }
   function cellAt(sx, sy) { var w = toWorld(sx, sy); return [Math.floor(w[0] / C), Math.floor(w[1] / C)]; }
   function onMap(x, y) { return S && S.map && x >= 0 && y >= 0 && x < S.map.cols && y < S.map.rows; }
 
@@ -480,7 +523,7 @@
   }
 
   function tokenNode(t) {
-    var outer = el('g', { class: 'tok', 'data-id': t.id, transform: 'translate(' + (t.x * C + 50) + ' ' + (t.y * C + 50) + ')' });
+    var outer = el('g', { class: 'tok', 'data-id': t.id, transform: 'translate(' + (t.x * C + 50) + ' ' + (t.y * C + 50) + ')' + upright() });
     var now = Date.now(), stand = standees();
     var g = el('g', { class: (hopUntil[t.id] > now && !stand ? 'hop' : '') + (hitUntil[t.id] > now && !stand ? ' hit' : '') }, outer);
     var isTurn = S.turn && lc(S.turn) === lc(t.name);
@@ -720,7 +763,7 @@
   function springPose() {
     if (!drag || !drag.node) return;
     var w = toWorld(drag.p[0], drag.p[1]);
-    drag.node.setAttribute('transform', 'translate(' + w[0] + ' ' + (w[1] - 10) + ') rotate(' + spring.a.toFixed(2) + ' 0 40) scale(1.15)');
+    drag.node.setAttribute('transform', 'translate(' + w[0] + ' ' + (w[1] - 10) + ')' + upright() + ' rotate(' + spring.a.toFixed(2) + ' 0 40) scale(1.15)');
   }
   function springTick() {
     spring.raf = 0;
@@ -1211,17 +1254,17 @@
     setTimeout(function () {
       if (!layerFx || !S) return;
       var tk = S.tokens.find(function (o) { return o.id === t.id; }) || t;
-      var top = standees() ? -(painter.standH + 30) : -60, bx = tk.x * C + 50, by = tk.y * C + 50 + top;
-      var g = el('g', { transform: 'translate(' + bx + ' ' + by + ')' }, layerFx);
+      var top = standees() ? -(painter.standH + 30) : -60, bx = tk.x * C + 50, by = tk.y * C + 50;
+      var g = el('g', { transform: 'translate(' + bx + ' ' + by + ')' + upright() }, layerFx);
       var col = tone === 'dmg' ? '#ff5a3c' : tone === 'heal' ? '#5dff8a' : tone === 'crit' ? '#ffcf3a' : tone === 'fumble' ? '#9aa0a6' : '#fff3c4';
-      el('text', { 'font-size': tone === 'roll' || tone === 'fumble' ? 30 : 44, 'font-weight': 900, fill: col, 'text-anchor': 'middle', stroke: '#000',
+      el('text', { y: top, 'font-size': tone === 'roll' || tone === 'fumble' ? 30 : 44, 'font-weight': 900, fill: col, 'text-anchor': 'middle', stroke: '#000',
         'stroke-width': 7, 'paint-order': 'stroke', 'font-family': 'Arial Black, Arial, sans-serif' }, g).textContent = text;
       var t0 = performance.now(), dx = (Math.random() - .5) * 30;
       (function step() {
         var k = (performance.now() - t0) / 1400;
         if (k >= 1 || !g.parentNode) { if (g.parentNode) g.parentNode.removeChild(g); return; }
         var pop = k < .12 ? .6 + k / .12 * .6 : 1.2 - Math.min(.2, (k - .12) * .8);
-        g.setAttribute('transform', 'translate(' + (bx + dx * k) + ' ' + (by - 70 * k) + ') scale(' + pop.toFixed(3) + ')');
+        g.setAttribute('transform', 'translate(' + bx + ' ' + by + ')' + upright() + ' translate(' + (dx * k) + ' ' + (-70 * k) + ') scale(' + pop.toFixed(3) + ')');
         g.setAttribute('opacity', (k < .7 ? 1 : 1 - (k - .7) / .3).toFixed(3));
         requestAnimationFrame(step);
       })();
