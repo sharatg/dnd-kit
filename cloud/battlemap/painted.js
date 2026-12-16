@@ -844,42 +844,70 @@ export function makePainter(THREE, canvas, onFail) {
   // The map's squares and the SVG stay the truth (taps, rings, HP bars); this only draws the pieces, and
   // moves them with springs: a hop when they move, a lean and lag while dragged, a shake and flash when hit.
   const SIDE_COL = { pc: 0x2fa84f, ally: 0x3a7bd5, enemy: 0xc43a2f };
-  const STAND_W = 64, STAND_H = 176;     // tall, because the map is seen from well above and height is foreshortened
+  // A piece is a printed card with a rounded top, standing in a black plastic base: a clip in its side's colour
+  // (green hero, blue friend, red foe) holds the card, and the base carries its label on the sloped front.
+  const STAND_W = 72, STAND_H = 190;     // tall, because the map is seen from well above and height is foreshortened
+  const CARD_Z = 9, ARCH = (STAND_W / 2) / LEAN;      // the arch is drawn tall so it looks round once foreshortened
+  const TEX_W = 144, TEX_H = 384, KX = TEX_W / STAND_W, KY = TEX_H / (STAND_H * LEAN);     // canvas pixels per pixel seen
   const picCache = {};
   function picFor(name, label, url, col) {
     const key = (url || '') + '|' + name + '|' + col;
     if (picCache[key]) return picCache[key];
-    const c = document.createElement('canvas'); c.width = 128; c.height = 352;
+    const c = document.createElement('canvas'); c.width = TEX_W; c.height = TEX_H;
     const g = c.getContext('2d');
-    g.fillStyle = '#' + new THREE.Color(col).multiplyScalar(0.55).getHexString(); g.fillRect(0, 0, 128, 352);
-    // The card is drawn tall but seen squashed (about 64 wide by 80 high on screen), so everything painted on it is
-    // stretched upright by the same amount to come out in its true shape.
-    const SQ = (352 / 128) * (64 / (STAND_H * LEAN)), PIC_H = Math.round(128 * SQ), BAND = 352 - PIC_H;
-    const word = (txt, px, y) => { g.save(); g.translate(64, y); g.scale(1, SQ); g.fillStyle = '#fff'; g.font = 'bold ' + px + 'px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 0, 0); g.restore(); };
-    word(label || '?', (label || '?').length > 2 ? 44 : 60, 176);
-    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    const front = tex;
-    const both = { back: tex, front };
-    if (url) {
-      const img = new Image();
-      img.onload = () => {
-        // the whole picture, uncropped, fills the card's width; the strip left under it carries the label
-        const side = Math.min(img.width, img.height);
-        g.fillStyle = '#' + new THREE.Color(col).multiplyScalar(0.55).getHexString(); g.fillRect(0, 0, 128, 352);
-        g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, PIC_H);
-        if (label && BAND > 20) word(label, label.length > 2 ? 22 : 26, PIC_H + BAND / 2);
-        tex.needsUpdate = true; front.needsUpdate = true; draw();
-      };
-      img.src = url;
-    }
+    const M = 5, ix = M * KX, iy = M * KY, iw = TEX_W - 2 * ix, ih = TEX_H - 2 * iy, ry = (iw / 2) * (KY / KX);
+    const inside = () => { g.beginPath(); g.moveTo(ix, iy + ih); g.lineTo(ix, iy + ry); g.ellipse(ix + iw / 2, iy + ry, iw / 2, ry, 0, Math.PI, 0); g.lineTo(ix + iw, iy + ih); g.closePath(); };
+    const paint = (img) => {
+      g.fillStyle = '#eadfc6'; g.fillRect(0, 0, TEX_W, TEX_H);                       // the card's paper
+      for (let i = 0; i < 260; i++) { g.fillStyle = 'rgba(90,70,40,' + (0.03 + 0.05 * rnd(i * 3.1)) + ')'; g.fillRect(rnd(i) * TEX_W, rnd(i + 0.5) * TEX_H, 2, 2 * KY / KX); }
+      g.save(); inside(); g.clip();
+      g.fillStyle = '#' + new THREE.Color(col).multiplyScalar(0.5).getHexString(); g.fillRect(0, 0, TEX_W, TEX_H);
+      if (img) {      // the picture covers the card in its true shape; a square one loses only a sliver at the sides
+        const sc = Math.max((iw / KX) / img.width, (ih / KY) / img.height), w = img.width * sc * KX, h = img.height * sc * KY;
+        g.drawImage(img, ix + (iw - w) / 2, iy + (ih - h) * 0.3, w, h);
+      } else {
+        g.translate(TEX_W / 2, iy + ih * 0.5); g.scale(1, KY / KX); g.fillStyle = '#fff'; g.font = 'bold ' + ((label || '?').length > 2 ? 50 : 70) + 'px Georgia, serif';
+        g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label || '?', 0, 0);
+      }
+      g.restore();
+      inside(); g.strokeStyle = 'rgba(40,28,14,.75)'; g.lineWidth = 2.5; g.stroke();
+    };
+    paint(null);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const both = { back: tex, front: tex };
+    if (url) { const img = new Image(); img.onload = () => { paint(img); tex.needsUpdate = true; draw(); }; img.src = url; }
     picCache[key] = both;
     return both;
   }
+  const tagCache = {};
+  function tagFor(label) {               // the label on the base, white on black
+    if (tagCache[label]) return tagCache[label];
+    const c = document.createElement('canvas'); c.width = 160; c.height = 56; const g = c.getContext('2d');
+    g.fillStyle = '#19191b'; g.fillRect(0, 0, 160, 56);
+    g.fillStyle = '#f3efe6'; g.font = 'bold ' + (label.length > 2 ? 38 : 46) + 'px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, 80, 30);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return (tagCache[label] = t);
+  }
+  const cardGeo = (() => {
+    const sh = new THREE.Shape(), w = STAND_W / 2;
+    sh.moveTo(-w, 0); sh.lineTo(w, 0); sh.lineTo(w, STAND_H - ARCH); sh.absellipse(0, STAND_H - ARCH, w, ARCH, 0, Math.PI, false, 0); sh.lineTo(-w, 0);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: 5, bevelEnabled: false, curveSegments: 18 });
+    const pos = geo.attributes.position, uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + w) / STAND_W, pos.getY(i) / STAND_H);
+    geo.rotateX(Math.PI / 2); geo.translate(0, 2.5, CARD_Z);        // stand it up: faces front and back, thickness front to back
+    return geo;
+  })();
+  const baseGeo = (() => {               // a wedge: sloped front (group 0, carries the label), the rest plain (group 1)
+    const A = [-33, -26, 0], B = [33, -26, 0], C = [-29, -11, 16], D = [29, -11, 16], E = [-29, 11, 16], F = [29, 11, 16], G = [-33, 14, 0], H = [33, 14, 0];
+    const v = [], uv = [], quad = (a, b, c, d, tex) => { v.push(...a, ...b, ...c, ...a, ...c, ...d); uv.push(...(tex ? [0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1] : new Array(12).fill(0))); };
+    quad(A, B, D, C, true); quad(C, D, F, E); quad(E, F, H, G); quad(A, C, E, G); quad(B, H, F, D);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.addGroup(0, 6, 0); geo.addGroup(6, 24, 1); geo.computeVertexNormals(); return geo;
+  })();
+  const clipGeo = new THREE.BoxGeometry(36, 9, 13), plasticMat = new THREE.MeshStandardMaterial({ color: 0x19191b, roughness: 0.45, metalness: 0.1 });
+  const paperMat = new THREE.MeshStandardMaterial({ color: 0xeadfc6, roughness: 0.8 });
   let camTurn = 0, rise = LEAN;
   const standees = {};       // id -> {grp, card, base, x, y, hop, shake, tiltX, tiltY, vx, vy, lift, mats}
-  const baseGeo = cyl(27, 30, 6, 24), cardGeo = new THREE.BoxGeometry(STAND_W, 5, STAND_H);
-  cardGeo.translate(0, 0, STAND_H / 2 + 5);
-  const bevelGeo = cyl(24, 26, 3, 24);
   // whose turn it is, who is picked, who has a condition: a bright band on the ground round the base, not a circle
   // drawn over the piece
   const ringGeos = [new THREE.RingGeometry(31, 38, 48), new THREE.RingGeometry(40, 45, 48)];
@@ -895,9 +923,10 @@ export function makePainter(THREE, canvas, onFail) {
         const grp = new THREE.Group(), edge = new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.1 });
         // the portrait glows a little by itself, so it reads at night and in shadow, like a printed sticker would not
         const face = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.05, emissive: 0xffffff, emissiveIntensity: 0.5 }), faceF = face.clone();
-        const card = new THREE.Mesh(cardGeo, [edge, edge, face, faceF, edge, edge]);   // +x -x +y -y +z -z: portrait on front and back
-        const base = new THREE.Mesh(baseGeo, edge); base.position.z = 3.5;
-        const rim = new THREE.Mesh(bevelGeo, new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.6 })); rim.position.z = 6.5;
+        const card = new THREE.Mesh(cardGeo, [face, paperMat]);      // the print on both faces, bare paper round the edge
+        const tag = new THREE.MeshStandardMaterial({ roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.35 });
+        const base = new THREE.Mesh(baseGeo, [tag, plasticMat]);
+        const rim = new THREE.Mesh(clipGeo, edge); rim.position.set(0, -4, 16 + 6.5);          // the coloured clip
         [card, base, rim].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
         // where a tree, a wall or another piece stands in front, the piece still shows through as a flat shape
         // in its side's colour: drawn only where something nearer has already been drawn
@@ -906,7 +935,7 @@ export function makePainter(THREE, canvas, onFail) {
         const tilt = new THREE.Group(); tilt.add(card, ghost);
         const rings = [ringMesh(0), ringMesh(1)];
         grp.add(base, rim, tilt, rings[0], rings[1]); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; tilt.scale.z = LEAN / rise; scene.add(grp);
-        s = standees[t.id] = { rings, grp, tilt, card, ghost, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
+        s = standees[t.id] = { tag, rings, grp, tilt, card, ghost, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
       }
       const key = [t.name, t.label, t.art || '', col].join('|');
       if (s.key !== key) {
@@ -914,6 +943,7 @@ export function makePainter(THREE, canvas, onFail) {
         const pic = picFor(t.name, t.label, t.art, col);
         s.face.map = s.face.emissiveMap = pic.back; s.faceF.map = s.faceF.emissiveMap = pic.front;
         s.face.needsUpdate = s.faceF.needsUpdate = true;
+        s.tag.map = s.tag.emissiveMap = tagFor(String(t.label || (t.name || '?').charAt(0))); s.tag.needsUpdate = true;
       }
       s.down = !!t.down;
       s.rings.forEach((m, i) => { const c = (t.rings || [])[i]; m.visible = !!c; if (c) m.material.color.set(c); });
