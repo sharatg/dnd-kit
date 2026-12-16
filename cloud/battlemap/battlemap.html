@@ -22,43 +22,6 @@
   .btn:active { background:#5a4424; }
   #main { flex:1 1 auto; display:flex; min-height:0; }
   #board { flex:1 1 auto; position:relative; min-height:120px; min-width:0; overflow:hidden; background:#0d0a07; }
-  /* the tactical panel: this hero's turn, built up step by step */
-  #side { flex:0 0 300px; display:flex; flex-direction:column; min-height:0; background:#1d1610; border-left:2px solid #5a4424;
-    font-family: -apple-system, "Segoe UI", Arial, sans-serif; font-size:15px; }
-  #side[hidden] { display:none; }
-  #side .hd { padding:10px 12px 6px; border-bottom:1px solid #4a3820; }
-  #side .who { font: bold 19px Georgia, serif; color:var(--gold); }
-  #side .when { font-size:14px; color:#bfa878; margin-top:2px; }
-  #side .when.mine { color:#ffd75e; font-weight:bold; }
-  .budget { display:flex; flex-direction:column; gap:7px; padding:8px 12px 10px; border-bottom:1px solid #4a3820; }
-  .pips { display:flex; flex-wrap:wrap; gap:3px; align-items:center; }
-  .pips i { width:12px; height:12px; border-radius:3px; background:#3fbf62; box-shadow: inset 0 -2px 0 rgba(0,0,0,.25); }
-  .pips i.gone { background:#3a3128; box-shadow:none; }
-  .pips b { margin-left:6px; font-size:13px; color:#cfe9d4; font-weight:600; }
-  .slots { display:flex; gap:6px; }
-  .slot { flex:1; text-align:center; padding:5px 2px; border-radius:9px; border:2px solid #e2b955; background:#3b2c18; color:#f8e7b8; font-size:12px; font-weight:700; letter-spacing:.03em; }
-  .slot.used { border-color:#4a3e30; background:#241b12; color:#776650; }
-  .slot.bonus { border-color:#d88b3a; } .slot.reaction { border-color:#8a7ad8; }
-  .slot.used.bonus, .slot.used.reaction { border-color:#4a3e30; }
-  #side .body { flex:1 1 auto; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:6px 10px 10px; min-height:0; }
-  #side h4 { margin:12px 2px 5px; font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:#c9a24a; }
-  #side h4 small { letter-spacing:0; text-transform:none; color:#8f7a55; font-weight:normal; }
-  .opt { display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; min-height:44px; margin:0 0 5px; padding:7px 10px;
-    border-radius:10px; border:1px solid #6b5530; background:#2a1f12; color:#f1dfae; font:inherit; text-align:left; cursor:pointer; }
-  .opt:active { background:#4a3820; }
-  .opt small { color:#bfa878; font-size:12px; white-space:nowrap; }
-  .opt.on { border-color:#ffd75e; background:#4a3a14; }
-  .opt[disabled] { opacity:.38; cursor:default; }
-  .opt .tag { font-size:11px; padding:1px 6px; border-radius:6px; margin-left:4px; vertical-align:1px; }
-  .tag.b { background:#5a3510; color:#ffc988; } .tag.r { background:#33285a; color:#cbbcff; }
-  .plan { margin:0; padding:0 0 0 20px; color:#efe2bf; font-size:14px; }
-  .plan li { margin:3px 0; line-height:1.35; }
-  .plan li.oa { color:#ffb19d; }
-  .plan:empty::before { content:'Nothing yet. Move, act, move again, in any order.'; color:#8f7a55; margin-left:-20px; }
-  #side .ft { display:flex; gap:8px; padding:8px 10px 10px; border-top:1px solid #4a3820; }
-  #side .ft .btn { flex:1; min-height:50px; font-size:16px; }
-  #endturn { background:#7a2318 !important; border-color:#e0705c !important; color:#fff !important; font-weight:bold; }
-  #endturn[disabled], #sideundo[disabled] { opacity:.4; }
   #aim { position:absolute; left:50%; top:10px; transform:translateX(-50%); max-width:80%; display:flex; gap:10px; align-items:center;
     background:rgba(20,14,8,.94); border:2px solid #ffd75e; border-radius:12px; padding:6px 8px 6px 14px; font-size:17px; z-index:3; }
   #aim[hidden] { display:none; }
@@ -111,6 +74,49 @@
   body.tv .btn, body.tv #zoom { display:none; }
   #log { font-size:14px; color:#bfa878; padding:0 10px 5px; background:#2a1f12; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 </style>
+<style id="sidecss">
+  /* the tactical panel: this hero's turn, built up step by step */
+  #side { flex:0 0 300px; display:flex; flex-direction:column; min-height:0; background:#1d1610; border-left:2px solid #5a4424;
+    font-family: -apple-system, "Segoe UI", Arial, sans-serif; font-size:15px; }
+  #side[hidden] { display:none; }
+  #side .hd { padding:10px 12px 6px; border-bottom:1px solid #4a3820; }
+  #side .who { font: bold 19px Georgia, serif; color:var(--gold); }
+  #side .when { font-size:14px; color:#bfa878; margin-top:2px; }
+  #side .when.mine { color:#ffd75e; font-weight:bold; }
+  .budget { display:flex; flex-direction:column; gap:7px; padding:8px 12px 10px; border-bottom:1px solid #4a3820; }
+  .pips { display:flex; flex-wrap:wrap; gap:3px; align-items:center; }
+  .pips i { width:12px; height:12px; border-radius:3px; background:#3fbf62; box-shadow: inset 0 -2px 0 rgba(0,0,0,.25); }
+  .pips i.gone { background:#3a3128; box-shadow:none; }
+  .pips b { margin-left:6px; font-size:13px; color:#cfe9d4; font-weight:600; }
+  .slots { display:flex; gap:6px; }
+  .slot { flex:1; text-align:center; padding:5px 2px; border-radius:9px; border:2px solid #e2b955; background:#3b2c18; color:#f8e7b8; font-size:12px; font-weight:700; letter-spacing:.03em; }
+  .slot.used { border-color:#4a3e30; background:#241b12; color:#776650; }
+  .slot.bonus { border-color:#d88b3a; } .slot.reaction { border-color:#8a7ad8; }
+  .slot.used.bonus, .slot.used.reaction { border-color:#4a3e30; }
+  #side .body { flex:1 1 auto; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:6px 10px 10px; min-height:0; }
+  #side h4 { margin:12px 2px 5px; font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:#c9a24a; }
+  #side h4 small { letter-spacing:0; text-transform:none; color:#8f7a55; font-weight:normal; }
+  .opt { display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; min-height:44px; margin:0 0 5px; padding:7px 10px;
+    border-radius:10px; border:1px solid #6b5530; background:#2a1f12; color:#f1dfae; font:inherit; text-align:left; cursor:pointer; }
+  .opt:active { background:#4a3820; }
+  .opt small { color:#bfa878; font-size:12px; white-space:nowrap; }
+  .opt.on { border-color:#ffd75e; background:#4a3a14; }
+  .opt[disabled] { opacity:.38; cursor:default; }
+  .opt .tag { font-size:11px; padding:1px 6px; border-radius:6px; margin-left:4px; vertical-align:1px; }
+  .tag.b { background:#5a3510; color:#ffc988; } .tag.r { background:#33285a; color:#cbbcff; }
+  .plan { margin:0; padding:0 0 0 20px; color:#efe2bf; font-size:14px; }
+  .plan li { margin:3px 0; line-height:1.35; }
+  .plan li.oa { color:#ffb19d; }
+  .plan:empty::before { content:'Nothing yet. Move, act, move again, in any order.'; color:#8f7a55; margin-left:-20px; }
+  #side .ft { display:flex; gap:8px; padding:8px 10px 10px; border-top:1px solid #4a3820; }
+  #side .ft .btn { flex:1; min-height:50px; font-size:16px; }
+  #endturn { background:#7a2318 !important; border-color:#e0705c !important; color:#fff !important; font-weight:bold; }
+  #endturn[disabled], #sideundo[disabled] { opacity:.4; }
+  #side .ft .btn { font:inherit; font-size:16px; padding:7px 12px; border-radius:10px; border:2px solid #8a6a32; background:#3b2c18; color:#f8e7b8; cursor:pointer; }
+  /* shown in the player page's own left column instead of beside the map */
+  #turnpane #side { flex:1 1 auto; border:0; border-top:1px solid #4a3820; color:#f1dfae; }
+  #turnpane #side .who { color:#e2b955; }
+</style>
 </head>
 <body>
 <div id="wrap">
@@ -147,6 +153,18 @@
   var TOKEN = (document.querySelector('meta[name="dnd-token"]') || {}).content || '';
   try { TOKEN = TOKEN || localStorage.getItem('dnd_table_token') || ''; } catch (_) {}
   var VIEW_ONLY = EMBED === 'tv';
+  // The turn panel. Inside the player page it moves into that page's left column (a "Turn" tab beside Moves and
+  // Bag), so there is one side panel, not two; on its own (or on a narrow screen) it sits beside the map.
+  var SD = {}, sideHost = null;
+  ['side', 'sidewho', 'sidewhen', 'sidebudget', 'sidebody', 'sideundo', 'endturn'].forEach(function (k) { SD[k] = document.getElementById(k); });
+  try {
+    var PW = EMBED === 'pad' && window.parent !== window ? window.parent : null, slot = PW && PW.document.getElementById('turnpane');
+    if (slot && PW.dndTurnPanel && PW.matchMedia('(min-width: 761px)').matches) {
+      var old = PW.document.getElementById('sidecss'); if (old) old.remove();
+      PW.document.head.appendChild(PW.document.importNode(document.getElementById('sidecss'), true));
+      slot.textContent = ''; slot.appendChild(PW.document.adoptNode(SD.side)); sideHost = PW;
+    }
+  } catch (_) { sideHost = null; }
   var C = 100, M = 46;                          // cell size, margin for coordinates (world units)
   var NS = 'http://www.w3.org/2000/svg';
   var svg = document.getElementById('svg'), boardEl = document.getElementById('board');
@@ -712,7 +730,7 @@
       else if (mine.some(canControl)) txt += ' — drag your hero to move';
     }
     document.getElementById('turn').innerHTML = txt;
-    document.getElementById('undo').hidden = !(sel && canControl(sel)) || !document.getElementById('side').hidden;
+    document.getElementById('undo').hidden = !(sel && canControl(sel)) || !SD.side.hidden;
     renderSide();
     document.getElementById('log').textContent = (S.log || []).slice(-3).join('   ·   ');
   }
@@ -976,7 +994,7 @@
     });
   }
   document.getElementById('undo').onclick = undoStep;
-  document.getElementById('sideundo').onclick = undoStep;
+  SD.sideundo.onclick = undoStep;
   document.getElementById('back').onclick = function () { window.parent.postMessage({ dndMapClose: true }, '*'); };
 
   // ── the tactical panel: build up this turn, step by step ────────────────
@@ -1066,20 +1084,21 @@
   }
   var sideOpts = [];
   function renderSide() {
-    var side = document.getElementById('side');
+    var side = SD.side;
     var t = !VIEW_ONLY && S && S.map ? turnHero() : null;
     var show = !!(t && (S.turn || EMBED === 'pad'));
     if (side.hidden === show) { side.hidden = !show; setTimeout(onResize, 0); }
+    if (sideHost) try { sideHost.dndTurnPanel(show); } catch (_) {}
     if (!show) return;
     if (srdSpells === null) loadSrd();
     var tv = t.turn || { speed: t.speed || 30, left: t.left, ended: false };
     var mineNow = !S.turn || lc(S.turn) === lc(t.name), ended = !!tv.ended;
-    document.getElementById('sidewho').textContent = t.name + (t.down ? ' (down)' : '');
-    var w = document.getElementById('sidewhen');
+    SD.sidewho.textContent = t.name + (t.down ? ' (down)' : '');
+    var w = SD.sidewhen;
     w.className = 'when' + (mineNow && !ended ? ' mine' : '');
     w.textContent = t.down ? 'Down! Wait for help.' : ended ? 'Turn ended. Waiting for the DM.' : mineNow ? (S.turn ? 'Your turn! Build it up step by step.' : 'Free movement (no fight order).') : 'It’s ' + S.turn + '’s turn. Reactions only.';
     var slot = function (k, lab, cls) { var u = tv[k]; return '<div class="slot ' + cls + (u ? ' used' : '') + '" title="' + esc(u || lab + ' ready') + '">' + (u ? '✓ ' : '') + lab + '</div>'; };
-    document.getElementById('sidebudget').innerHTML = pips(tv.left, tv.speed) +
+    SD.sidebudget.innerHTML = pips(tv.left, tv.speed) +
       '<div class="slots">' + slot('action', 'Action', 'action') + slot('bonus', 'Bonus', 'bonus') + slot('reaction', 'Reaction', 'reaction') + '</div>' +
       (tv.disengaged ? '<div style="font-size:13px;color:#9fd4a8">Disengaged: moving away is safe this turn.</div>' : '');
     var o = options(hero, t), h = '', canAct = mineNow && !ended && !t.down;
@@ -1102,11 +1121,11 @@
     list(o.bonus, tv.bonus, 'Bonus action', tv.bonus ? 'used' : '');
     list(o.reaction, tv.reaction, 'Reaction', tv.reaction ? 'used' : 'also on others’ turns');
     if (!hero) h += '<div style="font-size:13px;color:#8f7a55;margin:10px 2px">Your attacks and spells show here once the DM shares your sheet.</div>';
-    document.getElementById('sidebody').innerHTML = h;
-    document.getElementById('sideundo').disabled = !(mineNow && !ended && tv.steps);
-    document.getElementById('endturn').disabled = !(mineNow && !ended && S.turn && !t.down);
+    SD.sidebody.innerHTML = h;
+    SD.sideundo.disabled = !(mineNow && !ended && tv.steps);
+    SD.endturn.disabled = !(mineNow && !ended && S.turn && !t.down);
   }
-  document.getElementById('sidebody').onclick = function (ev) {
+  SD.sidebody.onclick = function (ev) {
     var b = ev.target.closest('[data-o]'); if (!b || b.disabled) return;
     var it = sideOpts[+b.dataset.o], t = turnHero(); if (!it || !t) return;
     if (aiming && aiming.name === it.name) { stopAim(); return; }
@@ -1206,7 +1225,7 @@
     stopAim();
     act(a.who, a.it, hit);
   }
-  document.getElementById('endturn').onclick = function () {
+  SD.endturn.onclick = function () {
     var t = turnHero(); if (!t) return;
     if (!confirm('End ' + t.name.split(' ')[0] + '’s turn? Your plan goes to the DM and can’t be undone.')) return;
     post('/map/endturn', { token: t.id, character: CHAR }).then(function (j) {

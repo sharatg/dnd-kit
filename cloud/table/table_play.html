@@ -56,6 +56,8 @@
   #spk-count { font-size: 14px; color: var(--ink2); }
   aside [role=tab] { height: 44px; padding: 0 2px; min-width: 0; border-radius: 10px; border: 0; background: transparent; font: 600 15px var(--sans); color: var(--ink2); cursor: pointer; }
   aside [role=tab][aria-selected="true"] { background: var(--panel2); color: var(--gold2); font-weight: 700; }
+  #pane[hidden], #turnpane[hidden] { display: none; }
+  #turnpane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   #pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; }
   .mv { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 52px; padding: 8px 14px; border-radius: 12px;
     border: 1px solid var(--line2); background: var(--panel2); font: 600 15px var(--sans); text-align: left; cursor: pointer; }
@@ -165,6 +167,7 @@
     <div id="switch"></div>
     <div class="hero" id="hero"></div>
     <div role="tablist" aria-label="Hero details">
+      <button type="button" role="tab" id="t-turn" aria-selected="false" aria-controls="turnpane" hidden>Turn</button>
       <button type="button" role="tab" id="t-moves" aria-selected="true" aria-controls="pane">Moves</button>
       <button type="button" role="tab" id="t-bag" aria-selected="false" aria-controls="pane">Bag</button>
       <button type="button" role="tab" id="t-spells" aria-selected="false" aria-controls="pane" hidden>Spells</button>
@@ -172,6 +175,7 @@
       <button type="button" role="tab" id="t-quests" aria-selected="false" aria-controls="pane">Quests</button>
     </div>
     <div id="pane" role="tabpanel"></div>
+    <div id="turnpane" role="tabpanel" hidden></div>
     <button type="button" id="leave">Change seat</button>
     <details id="photo" hidden style="margin:0 14px 14px;font-size:14px;color:var(--mute)">
       <summary style="cursor:pointer;min-height:40px;display:flex;align-items:center;font-weight:600">My photo (optional)</summary>
@@ -275,7 +279,7 @@
   { const prev = T.seat() || {}; localStorage.setItem(T.seatKey, JSON.stringify({ seat: 'hero', heroes: seatHeroes, gen: prev.gen || 0 })); }
   document.title = seatHeroes.join(' + ');
 
-  let stats = {}, game = {}, sel = localStorage.getItem('dnd_play_sel') || seatHeroes[0], tab = 'moves', mapActive = false;
+  let stats = {}, game = {}, sel = localStorage.getItem('dnd_play_sel') || seatHeroes[0], tab = 'moves', mapActive = false, view = 'story';
   if (!seatHeroes.includes(sel)) sel = seatHeroes[0];
   const mine = (n) => seatHeroes.some(h => T.same(h, n));
   const player = (n) => (stats.players || []).find(p => T.same(p.name, n)) || { name: n };
@@ -321,13 +325,19 @@
       (conds ? '<div class="conds">' + conds + '</div>' : '') +
       (p.ability_scores ? '<div class="abil">' + ['str', 'dex', 'con', 'int', 'wis', 'cha'].map(k => { const a = p.ability_scores[k] || {}; return '<span><small>' + k.toUpperCase() + '</small><b>' + T.esc(a.score ?? '–') + '</b><i>' + T.esc(a.mod ?? '') + '</i></span>'; }).join('') + '</div>' : '');
   }
-  let details = [];
+  let details = [], turnWanted = false, turnWas = false, tabBefore = 'moves';
   function renderPane() {
     $('t-spells').hidden = !(hasSheet(sel) && isCaster(player(sel)));
     if (tab === 'spells' && $('t-spells').hidden) tab = 'moves';
     $('t-party').hidden = !companions().length;
     if (tab === 'party' && $('t-party').hidden) tab = 'moves';
-    ['moves', 'bag', 'spells', 'party', 'quests'].forEach(t => $('t-' + t).setAttribute('aria-selected', t === tab));
+    const turnOk = turnWanted && view === 'map' && mapActive;       // the map's own turn panel, shown here while the map is up
+    $('t-turn').hidden = !turnOk;
+    if (turnOk && !turnWas) { tabBefore = tab; tab = 'turn'; } else if (!turnOk && tab === 'turn') tab = tabBefore || 'moves';
+    turnWas = turnOk;
+    ['turn', 'moves', 'bag', 'spells', 'party', 'quests'].forEach(t => $('t-' + t).setAttribute('aria-selected', t === tab));
+    $('pane').hidden = tab === 'turn'; $('turnpane').hidden = tab !== 'turn';
+    if (tab === 'turn') return;
     const p = player(sel), sh = p.sheet || {};
     let h = '';
     if (tab === 'party') { details = []; $('pane').innerHTML = partyPane(); return; }
@@ -351,7 +361,8 @@
     }
     $('pane').innerHTML = h;
   }
-  ['moves', 'bag', 'spells', 'party', 'quests'].forEach(t => $('t-' + t).onclick = () => { tab = t; renderPane(); });
+  window.dndTurnPanel = show => { if (turnWanted !== !!show) { turnWanted = !!show; renderPane(); } };
+  ['turn', 'moves', 'bag', 'spells', 'party', 'quests'].forEach(t => $('t-' + t).onclick = () => { tab = t; renderPane(); });
   $('pane').onclick = (e) => { if (e.target.closest('#spk-open')) { openPicker(); return; } const b = e.target.closest('[data-i]'); if (!b) return; openInfo(details[+b.dataset.i]); };
 
   // ── companions: NPCs travelling with the party, with their own sheets ──
@@ -922,7 +933,7 @@
 
   // ── map ─────────────────────────────────────────────────────────────
   // A Story / Map switch. The Map tab glows red while a fight is on (turn order running or a battle map up).
-  let view = 'story', mapFor = '';
+  let mapFor = '';
   const inFight = () => mapActive || !!((stats.turn_order || {}).order || []).length;
   function renderViewTabs(isMine) {
     const m = $('v-map'), fight = inFight();
@@ -937,7 +948,7 @@
       if (mapFor !== want) { fr.src = want; mapFor = want; }
       fr.hidden = false; $('nomap').hidden = true; return;
     }
-    if (mapFor) { fr.src = 'about:blank'; mapFor = ''; }
+    if (mapFor) { fr.src = 'about:blank'; mapFor = ''; turnWanted = false; $('turnpane').textContent = ''; }
     fr.hidden = true; $('nomap').hidden = false;
     const to = stats.turn_order || {}, order = to.order || [];
     const nm = o => typeof o === 'string' ? o : (o && o.name) || '';
@@ -952,10 +963,11 @@
     $('storybox').hidden = v !== 'story'; $('mapview').hidden = v !== 'map';
     if (v === 'story') { $('storydot').hidden = true; const box = $('storybox'); box.scrollTop = box.scrollHeight; }
     else renderMapView();
+    renderPane();
   }
   $('v-story').onclick = () => setView('story');
   $('v-map').onclick = () => setView('map');
-  T.mapStream(snap => { const was = mapActive; mapActive = !!snap.active; if (was !== mapActive && view === 'map') renderMapView(); renderHead(); });
+  T.mapStream(snap => { const was = mapActive; mapActive = !!snap.active; if (was !== mapActive && view === 'map') renderMapView(); if (was !== mapActive) renderPane(); renderHead(); });
   // The map's tactical panel: it gets this hero's sheet, hands back what the hero chose (added to the move),
   // and on End turn the move goes to the DM; the server adds the turn plan, with cover, to it.
   const mapWin = () => [$('mapinline'), $('mapframe')].map(f => f && f.contentWindow).filter(Boolean);
