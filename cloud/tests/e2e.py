@@ -219,6 +219,11 @@ ok("same hero named again after others' turns: fresh movement and actions", _a0 
 G(a, "POST", "/map/move", {"character": "Ash", "token": "Ash", "x": 1, "y": 2}); _a3 = _ash()["left"]
 T("POST", "/stats", {"turn_order": {"current": "Ash", "round": 1}}); time.sleep(.2); _a4 = _ash()["left"]
 ok("the same hero named again mid-turn: nothing resets", _a3 == 25 and _a4 == 25, (_a3, _a4))
+T("POST", "/stats", {"players": [{"name": "Ash", "conditions": ["Restrained (web)"]}]}); time.sleep(.2)
+_wb = J(G(a, "POST", "/map/move", {"character": "Ash", "token": "Ash", "x": 1, "y": 3})); _a5 = _ash()
+ok("restrained: speed 0, the move is refused and says why", not _wb.get("ok") and "Restrained" in json.dumps(_wb) and _a5["left"] == 0 and _a5["turn"]["held"] == "Restrained", (_wb, _a5.get("turn")))
+T("POST", "/stats", {"players": [{"name": "Ash", "conditions": []}]}); time.sleep(.2)
+ok("free again: movement comes back", _ash()["left"] == 25, _ash().get("turn"))
 T("POST", "/stats", {"turn_order": None})
 T("POST", "/game/save", {"map_vision": "off", "map_style": "classic"}); D5("POST", "/map/dm", {"op": "clear"})
 ok("line of sight off: everything shows again", "vision" not in J(G(a, "GET", "/map/state")))

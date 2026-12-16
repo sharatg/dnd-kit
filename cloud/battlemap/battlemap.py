@@ -173,6 +173,10 @@ def parse_cell(s: str) -> Optional[tuple[int, int]]:
     return x, num - 1
 
 
+# 5e conditions that make speed 0 (the first word of a condition counts: "Restrained (web)" is Restrained)
+SPEED_ZERO = {"grappled", "restrained", "paralyzed", "paralysed", "petrified", "stunned", "unconscious"}
+
+
 class Battlemap:
     def __init__(self, state_file: str, maps_dir: str,
                  get_turn: Callable[[], tuple[Optional[str], Optional[int]]]):
@@ -381,10 +385,28 @@ class Battlemap:
             rec.setdefault(k, v)                    # records saved before turn budgets existed
         return rec
 
+    def held(self, t: dict) -> str:
+        """A condition that makes this creature's speed 0 (5e), or "". Heroes and friends: their sheet's
+        conditions; monsters: the ones the DM set with bmap.py cond."""
+        names = list(t.get("conds") or [])
+        try:
+            for p in self.get_players() or []:
+                if isinstance(p, dict) and str(p.get("name", "")).lower() == t["name"].lower():
+                    names += [c if isinstance(c, str) else str((c or {}).get("name", "")) for c in p.get("conditions") or []]
+        except Exception:
+            pass
+        for c in names:
+            w = str(c).strip().split(" ")[0].split("(")[0].strip(" :,.").lower()
+            if w in SPEED_ZERO:
+                return w.capitalize()
+        return ""
+
     def budget(self, t: dict) -> int:
         rec = self.turn_rec(t)
         if rec.get("ended"):
             return 0                                # End turn: no more moving until the next turn
+        if self.held(t):
+            return 0                                # Restrained, Grappled, Paralyzed...: speed 0
         speed = int(t.get("speed", 30))
         return max(0, speed * (2 if rec.get("dash") else 1) - int(rec.get("spent", 0)))
 
@@ -392,7 +414,7 @@ class Battlemap:
         """What a screen shows of this token's turn: movement, the three choices, and whether it is over."""
         rec = self.turn_rec(t)
         speed = int(t.get("speed", 30))
-        return {"speed": speed * (2 if rec.get("dash") else 1), "left": self.budget(t),
+        return {"speed": speed * (2 if rec.get("dash") else 1), "left": self.budget(t), "held": self.held(t),
                 "action": rec.get("action"), "bonus": rec.get("bonus"), "reaction": rec.get("reaction"),
                 "ended": bool(rec.get("ended")), "steps": len(rec.get("steps") or []),
                 "disengaged": bool(rec.get("disengaged")),
@@ -850,6 +872,9 @@ class Battlemap:
             rec = self.turn_rec(t)
             if rec.get("ended") and not force:
                 return False, f"{t['name']}'s turn is over: no more moving until the next turn."
+            held = self.held(t)
+            if held and not force:
+                return False, f"{t['name']} is {held}: speed 0, so no moving."
             left = self.budget(t)
             if force:
                 cost = 0

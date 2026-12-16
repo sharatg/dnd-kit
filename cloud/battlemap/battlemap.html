@@ -724,7 +724,7 @@
     var cur = S.turn ? S.tokens.find(function (t) { return lc(t.name) === lc(S.turn); }) : null;
     var txt = '';
     if (S.round) txt += 'Round ' + S.round + ' · ';
-    if (S.turn) { txt += '<b>' + esc(S.turn) + '</b>’s turn'; if (cur) txt += ' · ' + cur.left + ' ft left'; }
+    if (S.turn) { txt += '<b>' + esc(S.turn) + '</b>’s turn'; if (cur) txt += ' · ' + (cur.turn && cur.turn.held ? esc(cur.turn.held) + ': can’t move' : cur.left + ' ft left'); }
     else txt += 'No fight order yet';
     if (!VIEW_ONLY) {
       var mine = myTokens();
@@ -743,7 +743,7 @@
       if (sel && sel.id === t.id && j.ok) {
         reach = j;
         if (then) then(); else if (!drag) render();
-        if (j.left === 0 && !drag && !then) toast('No movement left this turn.');
+        if (j.left === 0 && !drag && !then) toast(t.turn && t.turn.held ? t.name + ' is ' + t.turn.held + ': speed 0, so no moving.' : 'No movement left this turn.');
       }
     }).catch(function () {});
   }
