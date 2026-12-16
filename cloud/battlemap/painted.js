@@ -31,7 +31,7 @@ vec2 dnV(vec2 p) { vec2 i = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0;
 
 const GROUND = `
 uniform sampler2D uMap; uniform sampler2D uField; uniform vec2 uSize; uniform float uTime; uniform float uSnow;
-uniform vec4 uDrops[12];
+uniform vec4 uDrops[12]; uniform float uBed;
 varying vec2 vP;
 vec2 gRip; float gRing;
 float dnT(vec2 c) {
@@ -73,19 +73,40 @@ vec3 dnSand(vec2 p) {
   if (ph > 0.8) c = mix(c, vec3(0.45, 0.42, 0.38) * (0.8 + 0.4 * ph), (1.0 - smoothstep(0.12, 0.2, pv.x)) * 0.85);
   return c;
 }
+// Water is two things. The ground is really cut down into a bed (banks slope under, the middle is deep), painted as
+// wet sand and stones with light dancing on it. Over it lies the surface, a separate clear sheet: thin and
+// see-through at the edge, dark and mirror-like over the deep, with ripples, foam and glints.
+vec4 dnSq(vec2 p, out float w) {                      // the smooth field at a point, with the shore's ragged wobble
+  vec2 q = p + (vec2(dnF(p * 0.013), dnF(p * 0.013 + 31.7)) - 0.5) * 44.0;
+  vec4 s = dnS(q); w = s.r + (dnN(p * 0.05) - 0.5) * 0.12; return s;
+}
+float dnBedDrop(vec2 p) {                             // how far the ground is cut down here (0 on dry land)
+  if (!dnNat(dnT(floor(p / ${CELL}.0)))) return 0.0;
+  float w; vec4 s = dnSq(p, w);
+  float dp = clamp(s.g + smoothstep(0.5, 0.95, w) * 0.3, 0.0, 1.0);
+  return 10.0 * smoothstep(0.26, 0.46, w) + (6.0 + 36.0 * dp) * smoothstep(0.46, 0.76, w);
+}
+vec3 dnBedCol(vec2 p, float e, float dep) {
+  float t = uTime, dp = clamp(dep + smoothstep(0.0, 0.45, e) * 0.3, 0.0, 1.0);
+  vec3 bed = dnSand(p) * (0.7 + 0.4 * dnF(p * 0.05 + 7.0));
+  vec2 sv = dnV(p * 0.045); float sh2 = dnH(floor(p * 0.045) + 2.3);              // stones on the bottom
+  if (sh2 > 0.55) bed = mix(bed, vec3(0.34, 0.36, 0.36) * (0.7 + 0.6 * sh2), 1.0 - smoothstep(0.18, 0.3, sv.x));
+  bed *= mix(vec3(0.80, 0.95, 0.90), vec3(0.10, 0.26, 0.36), smoothstep(0.0, 0.85, dp));   // less light reaches the deep
+  float sh = 1.0 - smoothstep(0.0, 0.6, dp);                                    // light dancing on the bottom, in the shallows
+  if (sh > 0.0) {
+    vec2 cv = dnV(p * 0.016 + vec2(t * 0.08, t * 0.05) + (vec2(dnN(p * 0.01 + t * 0.1), dnN(p * 0.01 + 5.0)) - 0.5) * 2.0);
+    bed += vec3(0.75, 0.95, 0.85) * (1.0 - smoothstep(0.0, 0.07, cv.y - cv.x)) * 0.22 * sh;
+  }
+  return bed;
+}
+float gAlpha;
 vec3 dnWater(vec2 p, float e, float dep, out float wet) {
   float t = uTime, n = dnF(p * 0.006 + vec2(t * 0.02, t * 0.013));
   float dp = clamp(dep + smoothstep(0.0, 0.45, e) * 0.3, 0.0, 1.0);
-  vec3 bed = dnSand(p) * (0.75 + 0.35 * dnF(p * 0.05 + 7.0));                     // the bottom, seen in the shallows
-  vec3 col = mix(bed * vec3(0.55, 0.85, 0.85), vec3(0.16, 0.48, 0.50), 0.5);
-  col = mix(col, vec3(0.07, 0.30, 0.42), smoothstep(0.05, 0.5, dp));
+  vec3 col = mix(vec3(0.20, 0.52, 0.52), vec3(0.06, 0.28, 0.42), smoothstep(0.05, 0.5, dp));
   col = mix(col, vec3(0.02, 0.09, 0.20), smoothstep(0.45, 1.0, dp));
   col *= 0.95 + 0.1 * n;
-  float sh = 1.0 - smoothstep(0.0, 0.4, dp);                                    // light dancing on the bottom, in the shallows
-  if (sh > 0.0) {
-    vec2 cv = dnV(p * 0.016 + vec2(t * 0.08, t * 0.05) + (vec2(dnN(p * 0.01 + t * 0.1), dnN(p * 0.01 + 5.0)) - 0.5) * 2.0);
-    col += vec3(0.55, 0.75, 0.68) * (1.0 - smoothstep(0.0, 0.05, cv.y - cv.x)) * 0.09 * sh;
-  }
+  gAlpha = mix(0.14, 0.88, smoothstep(0.0, 0.8, dp) * smoothstep(0.0, 0.2, e + dp * 0.3));
   vec2 gr = vec2(0.0);                                                           // a few travelling ripples
   gr += 1.00 * cos(dot(p, vec2(0.8, 0.6)) * 0.045 + t * 1.3 + n * 6.0) * vec2(0.8, 0.6);
   gr += 0.60 * cos(dot(p, vec2(-0.5, 0.85)) * 0.07 + t * 1.7 + n * 5.0) * vec2(-0.5, 0.85);
@@ -106,13 +127,13 @@ vec3 dnWater(vec2 p, float e, float dep, out float wet) {
   float lap = smoothstep(0.7, 1.0, sin(e * 75.0 - t * 1.8 + fn * 3.0)) * (1.0 - smoothstep(0.03, 0.17, e))
             * smoothstep(0.3, 0.7, dnN(p * 0.035 - t * 0.15));
   float foam = clamp(edge * 0.9 + lap * 0.55, 0.0, 1.0);
-  col = mix(col, vec3(0.88, 0.93, 0.95), foam);
+  col = mix(col, vec3(0.88, 0.93, 0.95), foam); gAlpha = max(gAlpha, foam * 0.95);
   col += vec3(0.5, 0.6, 0.6) * gRing * 0.07 * (1.0 - foam);                        // the crest of a ring catches the light
   wet = 1.0 - foam;
   if (uSnow > 0.0) {                                                             // a rim of ice in the cold
     float ice = (1.0 - smoothstep(0.06, 0.15, e + (fn - 0.5) * 0.06)) * uSnow;
     col = mix(col * vec3(0.85, 0.92, 1.0), vec3(0.78, 0.86, 0.93), ice);
-    wet = max(wet * (1.0 - ice), ice * 0.6); gRip *= 1.0 - ice;
+    wet = max(wet * (1.0 - ice), ice * 0.6); gRip *= 1.0 - ice; gAlpha = max(gAlpha, ice * 0.9);
   }
   return col;
 }
@@ -123,10 +144,8 @@ vec4 dnTerrain(vec2 p) {
   vec2 f = p - c0 * ${CELL}.0;
   vec3 col; float wet = 0.0; gRip = vec2(0.0); gRing = 0.0;
   if (dnNat(id)) {                                     // natural ground: shapes follow the smooth field, not the squares
-    vec2 q = p + (vec2(dnF(p * 0.013), dnF(p * 0.013 + 31.7)) - 0.5) * 44.0;
-    vec4 s = dnS(q);
-    float w = s.r + (dnN(p * 0.05) - 0.5) * 0.12;
-    if (w > 0.5) col = dnWater(p, w - 0.5, s.g, wet);
+    float w; vec4 s = dnSq(p, w);
+    if (w > 0.44) { col = dnBedCol(p, w - 0.44, s.g); wet = 0.25; }
     else {
       float k = (dnN(p * 0.04 + 3.0) - 0.5) * 0.2;       // grass gives way to sand and mud over a short, ragged edge
       float ks = smoothstep(0.44, 0.56, s.b + k + (dnN(p * 0.3) - 0.5) * 0.08);
@@ -139,7 +158,7 @@ vec4 dnTerrain(vec2 p) {
         vec3 pc = uSnow > 0.0 ? vec3(0.60, 0.66, 0.72) : vec3(0.22, 0.20, 0.16);
         col = mix(col, mix(m, pc, pud), km); wet = pud * 0.7;
       }
-      float bank = smoothstep(0.3, 0.5, w);           // damp, darker ground right by the water
+      float bank = smoothstep(0.22, 0.44, w);           // damp, darker ground right by the water
       col *= mix(1.0, 0.6, bank * 0.85); wet = max(wet, bank * 0.3);
     }
   }
@@ -234,7 +253,7 @@ export function makePainter(THREE, canvas, onFail) {
   const uDrops = { value: Array.from({ length: DROPS }, () => new THREE.Vector4(0, 0, -99, 0)) };
   const uRes = { value: new THREE.Vector2(1, 1) }, uMirror = { value: 0 }, uGlint = { value: new THREE.Vector3() };
   let mirror = null, mirrorBad = false, dropAt = 0, hasWater = false, mapIds = [], mapCols = 0, mapRows = 0;
-  const uRefl = { value: null };
+  const uRefl = { value: null }, uBed = { value: 0 };
   const mirrorCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000);
   const FLIP_Z = new THREE.Matrix4().makeScale(1, 1, -1), FLIP_X = new THREE.Matrix4().makeScale(-1, 1, 1);
   function sizeMirror() {
@@ -256,10 +275,21 @@ export function makePainter(THREE, canvas, onFail) {
   const groundMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 });
   groundMat.onBeforeCompile = (sh) => {
     shared(sh); sh.uniforms.uMap = uMap; sh.uniforms.uSize = uSize; sh.uniforms.uField = uField;
-    sh.uniforms.uZen = uZen; sh.uniforms.uHor = uHor;
+    sh.uniforms.uZen = uZen; sh.uniforms.uHor = uHor; sh.uniforms.uBed = uBed;
     sh.uniforms.uDrops = uDrops; sh.uniforms.uRefl = uRefl; sh.uniforms.uRes = uRes; sh.uniforms.uMirror = uMirror; sh.uniforms.uGlint = uGlint;
-    sh.vertexShader = 'varying vec2 vP; varying vec3 vHill;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n  vec4 dnW = vec4(transformed, 1.0);\n  #ifdef USE_INSTANCING\n  dnW = instanceMatrix * dnW;\n  #endif\n  dnW = modelMatrix * dnW; vP = vec2(dnW.x, -dnW.y); vHill = vec3(dnW.z, objectNormal.xy);');
+    // the bed is cut in the vertex shader from the very field the colours use, so shore and slope agree exactly
+    sh.vertexShader = 'varying vec3 vHill; float dnDrop; vec2 dnFlatN;\n' + NOISE + GROUND + sh.vertexShader
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+  { vec4 dnQ = vec4(position, 1.0);
+  #ifdef USE_INSTANCING
+    dnQ = instanceMatrix * dnQ;
+  #endif
+    dnQ = modelMatrix * dnQ; vec2 dnP = vec2(dnQ.x, -dnQ.y); dnFlatN = objectNormal.xy;
+    dnDrop = uBed > 0.5 ? dnBedDrop(dnP) : 0.0;
+    if (uBed > 0.5) { float dnX = dnBedDrop(dnP + vec2(7.0, 0.0)), dnY = dnBedDrop(dnP + vec2(0.0, 7.0));
+      objectNormal = normalize(objectNormal + vec3((dnX - dnDrop) / 7.0, -(dnY - dnDrop) / 7.0, 0.0)); } }`)
+      .replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n  transformed.z -= dnDrop;\n  vec4 dnW = vec4(transformed, 1.0);\n  #ifdef USE_INSTANCING\n  dnW = instanceMatrix * dnW;\n  #endif\n  dnW = modelMatrix * dnW; vP = vec2(dnW.x, -dnW.y); vHill = vec3(max(dnW.z + dnDrop, 0.0), dnFlatN);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uZen; uniform vec3 uHor; uniform sampler2D uRefl; uniform vec2 uRes; uniform float uMirror; uniform vec3 uGlint; varying vec3 vHill;\n' + NOISE + GROUND)
       .replace('#include <map_fragment>', 'vec4 dnTg = dnTerrain(vP); diffuseColor.rgb = dnTg.rgb; float dnWetness = dnTg.a;')
@@ -276,6 +306,33 @@ export function makePainter(THREE, canvas, onFail) {
         outgoingLight *= 1.0 - 0.42 * dnCl * step(0.02, dnSt); }
       { float dnTi = clamp((1.0 - normalize(normal).z) * 5.0, 0.0, 1.0);
         outgoingLight += dnWetness * mix(uZen, uHor, dnTi) * (0.14 + 0.3 * dnTi);
+}
+      #include <opaque_fragment>`);
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat);
+  ground.receiveShadow = true;
+  scene.add(ground);
+  // the water's surface: one clear sheet just under ground level; the banks rise through it, the bed lies below it
+  const SURF = -7;
+  const waterMat = new THREE.MeshStandardMaterial({ roughness: 0.08, metalness: 0, transparent: true, depthWrite: false });
+  waterMat.onBeforeCompile = (sh) => {
+    shared(sh); sh.uniforms.uMap = uMap; sh.uniforms.uSize = uSize; sh.uniforms.uField = uField; sh.uniforms.uBed = uBed;
+    sh.uniforms.uZen = uZen; sh.uniforms.uHor = uHor;
+    sh.uniforms.uDrops = uDrops; sh.uniforms.uRefl = uRefl; sh.uniforms.uRes = uRes; sh.uniforms.uMirror = uMirror; sh.uniforms.uGlint = uGlint;
+    sh.vertexShader = 'varying vec2 vP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vec4 dnW = modelMatrix * vec4(transformed, 1.0); vP = vec2(dnW.x, -dnW.y);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uZen; uniform vec3 uHor; uniform sampler2D uRefl; uniform vec2 uRes; uniform float uMirror; uniform vec3 uGlint;\n' + NOISE + GROUND)
+      .replace('#include <map_fragment>', `float dnWetness = 0.0; gRip = vec2(0.0); gRing = 0.0; gAlpha = 0.0;
+        { float dnWv; vec4 dnSv = dnSq(vP, dnWv);
+          if (!dnNat(dnT(floor(vP / ${CELL}.0))) || dnWv < 0.40) discard;
+          vec3 dnC = dnWater(vP, max(dnWv - 0.44, 0.0), dnSv.g, dnWetness); diffuseColor = vec4(pow(dnC, vec3(2.2)), gAlpha); }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.55, 0.07, dnWetness);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(normal + dnWetness * 1.5 * vec3(gRip.x, -gRip.y, 0.0));')
+      // the surface mirrors the sky, more at a glancing angle and where ripples tilt it; open water also mirrors what
+      // stands beside it (trees, walls, pieces, fire), and sparkles where the sun catches it
+      .replace('#include <opaque_fragment>', `{ float dnTi = clamp((1.0 - normalize(normal).z) * 5.0, 0.0, 1.0);
+        vec3 dnSky = mix(uZen, uHor, dnTi) * (0.10 + 0.45 * dnTi) * dnWetness;
+        outgoingLight += dnSky; diffuseColor.a = min(1.0, diffuseColor.a + dot(dnSky, vec3(0.5)));
         float dnOpen = smoothstep(0.6, 0.95, dnWetness);
         if (dnOpen > 0.0) {
           float dnSeen = 0.0;
@@ -283,17 +340,16 @@ export function makePainter(THREE, canvas, onFail) {
             vec2 dnUv = gl_FragCoord.xy / uRes; dnUv.x = 1.0 - dnUv.x;
             vec4 dnRf = texture2D(uRefl, dnUv + gRip * vec2(-0.05, 0.05));
             dnSeen = dnRf.a * dnOpen;
-            outgoingLight = mix(outgoingLight, min(dnRf.rgb, vec3(1.0)) * 0.85 + outgoingLight * 0.25, dnSeen * 0.72);
+            outgoingLight = mix(outgoingLight, min(dnRf.rgb, vec3(1.0)) * 0.85 + outgoingLight * 0.25, dnSeen * 0.72); diffuseColor.a = max(diffuseColor.a, dnSeen * 0.9);
           }
-          float dnSp = dnN(vP * 0.16 + gRip * 9.0 + uTime * vec2(0.55, 0.35)) * dnN(vP * 0.21 - gRip * 7.0 - uTime * vec2(0.45, 0.6) + 9.0);
+          float dnSp = dnN(vec2(vP.x * 0.05, vP.y * 0.11) + gRip * 6.0 + uTime * vec2(0.35, 0.22)) * dnN(vec2(vP.x * 0.07, vP.y * 0.14) - gRip * 5.0 - uTime * vec2(0.3, 0.4) + 9.0);
           float dnBand = smoothstep(0.35, 0.7, dnF(vP * 0.004 + vec2(uTime * 0.015, 0.0)));
-          outgoingLight += uGlint * smoothstep(0.66, 0.8, dnSp) * dnOpen * (1.0 - dnSeen) * (0.08 + 0.92 * dnBand) * 0.7;
+          float dnGl = smoothstep(0.5, 0.8, dnSp) * dnOpen * (1.0 - dnSeen) * (0.08 + 0.92 * dnBand) * 0.45; outgoingLight += uGlint * dnGl; diffuseColor.a = min(1.0, diffuseColor.a + dnGl);
         } }
       #include <opaque_fragment>`);
   };
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat);
-  ground.receiveShadow = true;
-  scene.add(ground);
+  const waterSheet = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), waterMat);
+  waterSheet.receiveShadow = true; waterSheet.renderOrder = -1; waterSheet.visible = false; scene.add(waterSheet);
 
   // walls and roofs: blocks whose faces get stone, brick or shingle patterns from their position
   function blockMat(kind) {
@@ -443,7 +499,7 @@ export function makePainter(THREE, canvas, onFail) {
     const a = hzc(x0, y0), b = hzc(x0 + 1, y0), c = hzc(x0, y0 + 1), d = hzc(x0 + 1, y0 + 1);
     return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
   };
-  const hzAt = (wx, wy) => builtAt(wx / CELL, -wy / CELL) ? hz(wx / CELL, -wy / CELL) : slopeAt(wx, wy);     // by a point in the world (y up)
+  const hzAt = (wx, wy) => builtAt(wx / CELL, -wy / CELL) ? hz(wx / CELL, -wy / CELL) : slopeAt(wx, wy) - (wetAt(wx, -wy) ? 9 : 0);     // wading: a piece in the water stands on the bed's edge, its foot under the surface
   const earthMat = new THREE.MeshStandardMaterial({ color: 0x8a745c, roughness: 0.95, emissive: 0x8a745c, emissiveIntensity: 0.3 }), ledgeGeo = new THREE.BoxGeometry(CELL, CELL, 1);
   function rnd(seed) { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); }
   function inst(geo, mat, list, shadow) {
@@ -1053,7 +1109,8 @@ export function makePainter(THREE, canvas, onFail) {
     const ledges = [];
     for (const d of uDrops.value) d.set(0, 0, -99, 0);
     // the ground is one sheet, in world units; where the map has heights it is cut finely and lifted into slopes
-    const hilly = mapHigh.some(v => v > 0), SEG = hilly ? 5 : 0;
+    const hilly = mapHigh.some(v => v > 0), SEG = (hilly || water) ? 6 : 0;
+    uBed.value = water ? 1 : 0; waterSheet.visible = !!water; waterSheet.scale.set(W, H, 1); waterSheet.position.set(W / 2, -H / 2, SURF);
     ground.geometry.dispose();
     ground.geometry = new THREE.PlaneGeometry(W, H, SEG ? cols * SEG : 1, SEG ? rows * SEG : 1);
     ground.scale.set(1, 1, 1); ground.position.set(W / 2, -H / 2, 0);
@@ -1293,14 +1350,14 @@ export function makePainter(THREE, canvas, onFail) {
           // faces keep their winding, and flipped back when the water reads it
           mirrorCam.projectionMatrix.copy(FLIP_X).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse).multiply(FLIP_Z);
           mirrorCam.projectionMatrixInverse.copy(mirrorCam.projectionMatrix).invert();
-          ground.visible = false; if (fogPlane) fogPlane.visible = false;
+          ground.visible = false; waterSheet.visible = false; if (fogPlane) fogPlane.visible = false;
           for (const d of decals) d.m.visible = false;
           renderer.setRenderTarget(mirror); renderer.setClearColor(0x000000, 0); renderer.clear();
           renderer.render(scene, mirrorCam);
           uMirror.value = 1;
         } catch (e) { mirrorBad = true; }
         renderer.setRenderTarget(null); renderer.setClearColor(0x0d0a07, 1);
-        ground.visible = true; if (fogPlane) fogPlane.visible = true;
+        ground.visible = true; waterSheet.visible = hasWater; if (fogPlane) fogPlane.visible = true;
         for (const d of decals) d.m.visible = true;
       }
       renderer.render(scene, cam);
