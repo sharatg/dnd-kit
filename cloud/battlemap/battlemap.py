@@ -623,7 +623,7 @@ class Battlemap:
             m = self.s["map"]
             ct = self.token(cur) if cur else None
             plan = self.plan_text(ct) if ct and ct.get("kind") in ("pc", "ally") else []
-            return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks, "style": self.style(), "fx": self.fx(), "plan": plan,
+            return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks, "style": self.style(), "fx_mode": self.fx(), "plan": plan,
                     "turn": cur, "round": rnd, "rev": self.s["rev"], "now": time.time(),
                     "fx": self.s.get("fx", [])[-12:], "order": self._order(),
                     "log": self.s["log"][-6:]}

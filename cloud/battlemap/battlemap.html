@@ -718,7 +718,7 @@
     }
     document.getElementById('title').textContent = S.map.title || 'Battle Map';
     drawFog(); drawReach(); drawTokens(); status();
-    if (painter && paintState === 'on' && painter.setFx) painter.setFx(S.fx);
+    if (painter && paintState === 'on' && painter.setFx) painter.setFx(S.fx_mode);
     if (painter && paintState === 'on') painter.setHeroes(S.tokens.filter(function (t) { return t.kind === 'pc' && !t.down; }).map(function (t) { return [t.x, t.y]; }));
   }
   function status() {
