@@ -234,11 +234,25 @@
     if (painter) painter.resize(w, h);
     return true;
   }
+  // the letters and numbers round the edge: each sits at its place on the ground but stays level to read
+  function edgeLabel(parent, x, y, text) {
+    var t = el('text', { class: 'edge', y: 10, 'data-x': x, 'data-y': y }, parent); t.textContent = text; return t;
+  }
+  function levelLabels() {
+    var up = upright(), all = svg.querySelectorAll('text.edge');
+    for (var i = 0; i < all.length; i++) all[i].setAttribute('transform', 'translate(' + all[i].getAttribute('data-x') + ' ' + all[i].getAttribute('data-y') + ')' + up);
+  }
   function worldSize() { var m = S && S.map; return m ? [m.cols * C, m.rows * C] : [1000, 1000]; }
   function fit() {
     var ws = worldSize(), W = ws[0] + 2 * M, H = ws[1] + 2 * M;
     var s = Math.min(BW / W, BH / H);
     view.s = s; view.x = (BW - W * s) / 2 + M * s; view.y = (BH - H * s) / 2 + M * s;
+    if (view.r || view.p) {                       // turned or tilted: fit the board as it now lies, with room for what stands on it
+      var m = lin(), hx = ws[0] / 2, hy = ws[1] / 2, top = 110;
+      var ex = Math.abs(m[0]) * hx + Math.abs(m[2]) * hy + M, ey = Math.abs(m[1]) * hx + Math.abs(m[3]) * hy + M;
+      s = Math.min(BW / (2 * ex), BH / (2 * ey + top));
+      view.s = s; view.x = BW / 2 - s * hx; view.y = BH / 2 + s * top / 2 - s * hy;
+    }
     userMoved = false; applyView();
   }
   function clampView() {
@@ -256,6 +270,7 @@
     if (world) world.setAttribute('transform', 'translate(' + view.x + ' ' + view.y + ') scale(' + view.s + ')' +
       (view.r || view.p ? ' translate(' + view.cx + ' ' + view.cy + ') matrix(' + m.join(' ') + ' 0 0) translate(' + (-view.cx) + ' ' + (-view.cy) + ')' : ''));
     if (painter && paintState === 'on') painter.setView(view, BW, BH);
+    levelLabels();
   }
   // The view dial: hold it and slide. Left and right swing round the board, about the upright through its
   // middle; up and down lower the eye from straight above toward the table edge. A quick tap goes from the
@@ -263,7 +278,7 @@
   var TILT = 0.92, TILT_MAX = 1.1;
   (function () {
     var b = document.getElementById('spin'), st = null, anim = 0;
-    function setLook(r, p) { view.r = r; view.p = Math.max(0, Math.min(TILT_MAX, p)); applyView(); if (S && S.map) drawTokens(); b.classList.toggle('on', Math.abs(r) > 0.01 || view.p > 0.01); }
+    function setLook(r, p) { view.r = r; view.p = Math.max(0, Math.min(TILT_MAX, p)); if (userMoved) applyView(); else fit(); if (S && S.map) drawTokens(); b.classList.toggle('on', Math.abs(r) > 0.01 || view.p > 0.01); }
     b.addEventListener('pointerdown', function (ev) {
       ev.preventDefault(); ev.stopPropagation(); cancelAnimationFrame(anim);
       try { b.setPointerCapture(ev.pointerId); } catch (_) {}
@@ -383,13 +398,14 @@
     for (y = 0; y <= m.rows; y++) el('line', { x1: 0, y1: y * C, x2: W, y2: y * C }, grid);
     var lab = el('g', { fill: '#bfa878', 'font-size': 30, 'text-anchor': 'middle', 'font-family': 'Georgia, serif' }, layerBoard);
     for (x = 0; x < m.cols; x++) {
-      el('text', { x: x * C + 50, y: -12 }, lab).textContent = String.fromCharCode(65 + x);
-      el('text', { x: x * C + 50, y: H + 36 }, lab).textContent = String.fromCharCode(65 + x);
+      edgeLabel(lab, x * C + 50, -22, String.fromCharCode(65 + x));
+      edgeLabel(lab, x * C + 50, H + 26, String.fromCharCode(65 + x));
     }
     for (y = 0; y < m.rows; y++) {
-      el('text', { x: -23, y: y * C + 60 }, lab).textContent = y + 1;
-      el('text', { x: W + 23, y: y * C + 60 }, lab).textContent = y + 1;
+      edgeLabel(lab, -23, y * C + 50, y + 1);
+      edgeLabel(lab, W + 23, y * C + 50, y + 1);
     }
+    levelLabels();
     (m.labels || []).forEach(function (L) {
       var mm = /^([A-Za-z])(\d+)$/.exec(L.cell || ''); if (!mm) return;
       var lx = mm[1].toUpperCase().charCodeAt(0) - 65, ly = +mm[2] - 1;

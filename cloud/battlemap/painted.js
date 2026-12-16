@@ -278,9 +278,9 @@ export function makePainter(THREE, canvas, onFail) {
             dnSeen = dnRf.a * dnOpen;
             outgoingLight = mix(outgoingLight, dnRf.rgb / max(dnRf.a, 0.001) * 0.85 + outgoingLight * 0.25, dnSeen * 0.72);
           }
-          float dnSp = dnN(vP * 0.3 + gRip * 9.0 + uTime * vec2(0.55, 0.35)) * dnN(vP * 0.37 - gRip * 7.0 - uTime * vec2(0.45, 0.6) + 9.0);
+          float dnSp = dnN(vP * 0.16 + gRip * 9.0 + uTime * vec2(0.55, 0.35)) * dnN(vP * 0.21 - gRip * 7.0 - uTime * vec2(0.45, 0.6) + 9.0);
           float dnBand = smoothstep(0.35, 0.7, dnF(vP * 0.004 + vec2(uTime * 0.015, 0.0)));
-          outgoingLight += uGlint * smoothstep(0.58, 0.72, dnSp) * dnOpen * (1.0 - dnSeen) * (0.08 + 0.92 * dnBand) * 0.7;
+          outgoingLight += uGlint * smoothstep(0.66, 0.8, dnSp) * dnOpen * (1.0 - dnSeen) * (0.08 + 0.92 * dnBand) * 0.7;
         } }
       #include <opaque_fragment>`);
   };
