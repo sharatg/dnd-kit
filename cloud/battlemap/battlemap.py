@@ -1284,6 +1284,22 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         return _err(f"Unknown op {op!r}.")
 
     @app.after_request
+    def _bm_dice(resp):
+        # A hero's roll floats up over their piece on every screen, like a damage number: gold for a natural 20,
+        # grey for a natural 1.
+        if request.path == "/player-input/dice" and request.method == "POST" and resp.status_code == 200 and bm.s.get("map"):
+            try:
+                r = resp.get_json(silent=True) or {}
+                t = bm.token(str(r.get("character") or ""))
+                if t and not t.get("hidden") and r.get("total") is not None:
+                    nat = (r.get("kept") or [None])[0] if str(r.get("spec", "")).lower() in ("1d20", "d20") else None
+                    tone = "crit" if nat == 20 else "fumble" if nat == 1 else "roll"
+                    bm.event({"k": "float", "tok": t["id"], "text": f"🎲 {r['total']}" + ("!" if nat == 20 else ""), "tone": tone})
+            except Exception:
+                pass
+        return resp
+
+    @app.after_request
     def _bm_after(resp):
         # A turn change (/stats) changes who may move and how far — refresh maps.
         if request.path == "/stats" and request.method == "POST":

@@ -84,6 +84,26 @@
   .turnring { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:.35 } }
   .tok { transition: transform .22s ease-out; }
+  .tok .hop { animation: hop .32s ease-out; }
+  @keyframes hop { 40% { transform: translateY(-26px) scale(1.04); } 75% { transform: translateY(3px) scale(.98, 1.03); } }
+  .tok .hit { animation: shake .45s linear; }
+  @keyframes shake { 10%,50%,90% { transform: translateX(-7px); } 30%,70% { transform: translateX(7px); } }
+  .tok .hit .face { filter: url(#hitflash); }
+  .glow { animation: glowp 1.8s ease-in-out infinite; }
+  @keyframes glowp { 50% { opacity:.45 } }
+  #init { display:flex; gap:6px; align-items:center; padding:5px 10px; background:#21180e; border-bottom:1px solid #4a3820; overflow-x:auto; }
+  #init[hidden] { display:none; }
+  #init .ic { flex:0 0 auto; display:flex; flex-direction:column; align-items:center; gap:1px; opacity:.72; }
+  #init .ic.now { opacity:1; }
+  #init .av { position:relative; width:38px; height:38px; border-radius:50%; border:3px solid #6b5530; background:#3b2c18; overflow:hidden;
+    display:flex; align-items:center; justify-content:center; font:bold 14px Arial, sans-serif; color:#fff; }
+  #init .ic.now .av { box-shadow:0 0 12px #ffd75e; width:46px; height:46px; }
+  #init .av img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  #init .pc .av { border-color:#2fa84f; } #init .enemy .av { border-color:#c43a2f; } #init .ally .av { border-color:#3a7bd5; }
+  #init .ic.now .av { border-color:#ffd75e; }
+  #init small { font:bold 11px Arial, sans-serif; color:#d8c69c; max-width:62px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #init .n { font:bold 11px Arial, sans-serif; color:#ffd75e; }
+  #init .down .av { filter:grayscale(1); opacity:.5; }
   .tok.lifted { transition:none; }
   body.tv #bar { font-size:26px; }
   body.tv .btn, body.tv #zoom { display:none; }
@@ -99,6 +119,7 @@
     <button class="btn" id="back" hidden>✕ Back</button>
   </div>
   <div id="log"></div>
+  <div id="init" hidden aria-label="Turn order"></div>
   <div id="main">
   <div id="board">
     <canvas id="paint" hidden></canvas>
@@ -147,6 +168,12 @@
   var aiming = null;                                      // picking a target: {slot, name, range, long, ally, targets}
   var pathInfo = { key: '', data: null };                 // the drag preview: the way there and who it provokes
   var srdSpells = null;
+  var lastHp = {}, lastPos = {}, fxSeen = -1, clockOff = 0, hitUntil = {}, hopUntil = {};
+  var layerFx = null, layerUnder = null;
+  var COND = { poisoned: '#5fd35f', frightened: '#b06cff', charmed: '#ff7ad9', prone: '#c49a6c', stunned: '#ffe14d', paralyzed: '#ffe14d',
+    restrained: '#ff9b3d', grappled: '#ff9b3d', blinded: '#9aa0a6', deafened: '#9aa0a6', invisible: '#9fe3ff', incapacitated: '#ffe14d',
+    unconscious: '#888', petrified: '#bbb', exhaustion: '#d9a066', concentrating: '#7fb0ff' };
+  function standees() { return !!(painter && paintState === 'on' && painter.setTokens && S && S.standees); }
 
   function el(tag, attrs, parent) {
     var e = document.createElementNS(NS, tag);
@@ -324,7 +351,18 @@
     layerFog = el('g', { filter: 'url(#fogblur)' }, world);
     layerReach = el('g', {}, world);
     layerPath = el('g', {}, world);
+    layerUnder = el('g', {}, world);
     layerTok = el('g', {}, world);
+    layerFx = el('g', { 'pointer-events': 'none' }, world);
+    var dd = svg.querySelector('defs');
+    var hf = el('filter', { id: 'hitflash' }, dd);
+    el('feColorMatrix', { type: 'matrix', values: '1 0 0 0 .6  0 .4 0 0 0  0 0 .4 0 0  0 0 0 1 0' }, hf);
+    var gl = el('filter', { id: 'condglow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, dd);
+    el('feGaussianBlur', { stdDeviation: 5 }, gl);
+    var sp = el('radialGradient', { id: 'spot' }, dd);
+    el('stop', { offset: '0', 'stop-color': '#ffd75e', 'stop-opacity': '.75' }, sp);
+    el('stop', { offset: '.6', 'stop-color': '#ffb52e', 'stop-opacity': '.25' }, sp);
+    el('stop', { offset: '1', 'stop-color': '#ffb52e', 'stop-opacity': '0' }, sp);
     applyView();
   }
 
@@ -442,11 +480,25 @@
   }
 
   function tokenNode(t) {
-    var g = el('g', { class: 'tok', 'data-id': t.id, transform: 'translate(' + (t.x * C + 50) + ' ' + (t.y * C + 50) + ')' });
+    var outer = el('g', { class: 'tok', 'data-id': t.id, transform: 'translate(' + (t.x * C + 50) + ' ' + (t.y * C + 50) + ')' });
+    var now = Date.now(), stand = standees();
+    var g = el('g', { class: (hopUntil[t.id] > now && !stand ? 'hop' : '') + (hitUntil[t.id] > now && !stand ? ' hit' : '') }, outer);
     var isTurn = S.turn && lc(S.turn) === lc(t.name);
     if (isTurn) el('circle', { r: 48, fill: 'none', stroke: '#ffd75e', 'stroke-width': 8, class: 'turnring' }, g);
     if (sel && sel.id === t.id) el('circle', { r: 48, fill: 'none', stroke: '#fff', 'stroke-width': 6 }, g);
     var col = t.down ? '#666' : (t.kind === 'pc' ? '#2fa84f' : t.kind === 'ally' ? '#3a7bd5' : '#c43a2f');
+    var conds = (t.conds || []).filter(Boolean);
+    if (conds.length) {             // a condition glows round the piece in its colour; the letters say which
+      el('circle', { r: 44, fill: 'none', stroke: COND[lc(conds[0])] || '#e2b955', 'stroke-width': 9, filter: 'url(#condglow)', class: 'glow' }, g);
+    }
+    if (stand) {                    // a 3D standee is the piece: here only a hit area and what floats over it
+      el('circle', { r: 44, fill: 'rgba(0,0,0,0)' }, g);
+      targetMarks(t, g);
+      overlays(t, outer, -(painter.standH + 18));
+      return outer;
+    }
+    var face = el('g', { class: 'face' }, g);
+    var body = g; g = face;
     el('circle', { r: 40, fill: col }, g);
     el('text', { y: 12, 'font-size': (t.label || '').length > 2 ? 28 : 34, 'font-weight': 'bold', fill: '#fff', 'text-anchor': 'middle',
       'font-family': 'Arial, sans-serif' }, g).textContent = t.label;
@@ -462,6 +514,15 @@
         'font-family': 'Arial, sans-serif' }, g).textContent = t.label;
     }
     if (t.down) el('path', { d: 'M-24 -24 L24 24 M24 -24 L-24 24', stroke: '#200', 'stroke-width': 7 }, g);
+    targetMarks(t, body);
+    overlays(t, outer, -56);
+    if (t.kind === 'pc' || t.kind === 'ally') {
+      el('text', { y: 64, 'font-size': 22, 'font-weight': 'bold', fill: t.kind === 'pc' ? '#eaffea' : '#e6efff', 'text-anchor': 'middle',
+        stroke: '#000', 'stroke-width': 5, 'paint-order': 'stroke', 'font-family': 'Arial, sans-serif' }, g).textContent = t.name.split(' ')[0];
+    }
+    return outer;
+  }
+  function targetMarks(t, g) {
     var tg = aiming && aiming.targets && aiming.targets.find(function (o) { return o.id === t.id; });
     if (tg) {
       var okc = tg.ok ? '#6dff8f' : tg.long ? '#ffb347' : '#777';
@@ -475,11 +536,23 @@
       var pick = me && (me.turn.targets || []).find(function (o) { return o.id === t.id; });
       if (pick) { el('circle', { r: 46, fill: 'none', stroke: '#ff6b5e', 'stroke-width': 4, 'stroke-dasharray': '6 6' }, g); shield(g, pick.cover); }
     }
-    if (t.kind === 'pc' || t.kind === 'ally') {
-      el('text', { y: 64, 'font-size': 22, 'font-weight': 'bold', fill: t.kind === 'pc' ? '#eaffea' : '#e6efff', 'text-anchor': 'middle',
-        stroke: '#000', 'stroke-width': 5, 'paint-order': 'stroke', 'font-family': 'Arial, sans-serif' }, g).textContent = t.name.split(' ')[0];
+  }
+  // Over the piece: an HP bar (numbers for heroes and friends, only the bar for foes) and condition letters.
+  function overlays(t, g, top) {
+    if (t.hp && t.hp[1]) {
+      var f = Math.max(0, Math.min(1, t.hp[0] / t.hp[1])), w = 74, hc = f > .6 ? '#4cd964' : f > .3 ? '#ffcc00' : '#ff3b30';
+      el('rect', { x: -w / 2 - 2, y: top - 2, width: w + 4, height: 13, rx: 6, fill: 'rgba(0,0,0,.75)' }, g);
+      el('rect', { x: -w / 2, y: top, width: Math.max(2, w * f), height: 9, rx: 4.5, fill: hc }, g);
+      if (t.hp[2]) el('rect', { x: -w / 2, y: top, width: Math.min(w, w * t.hp[2] / t.hp[1]), height: 4, rx: 2, fill: '#9fe3ff' }, g);
+      if (t.kind !== 'enemy') el('text', { y: top - 5, 'font-size': 15, 'font-weight': 'bold', fill: '#fff', 'text-anchor': 'middle', stroke: '#000',
+        'stroke-width': 4, 'paint-order': 'stroke', 'font-family': 'Arial, sans-serif' }, g).textContent = t.hp[0] + '/' + t.hp[1] + (t.hp[2] ? ' +' + t.hp[2] : '');
     }
-    return g;
+    (t.conds || []).filter(Boolean).slice(0, 4).forEach(function (c, i) {
+      var x = 30 - i * 22, cc = COND[lc(c)] || '#e2b955';
+      el('circle', { cx: x, cy: 32, r: 11, fill: '#1a1410', stroke: cc, 'stroke-width': 3 }, g);
+      el('text', { x: x, y: 37, 'font-size': 13, 'font-weight': 'bold', fill: cc, 'text-anchor': 'middle', 'font-family': 'Arial, sans-serif' }, g)
+        .textContent = c.charAt(0).toUpperCase();
+    });
   }
   // cover on a token: a shield with ½ or ¾ (the DMG's +2 / +5 AC)
   function shield(g, cover) {
@@ -491,6 +564,9 @@
   }
   function drawTokens() {
     while (layerTok.firstChild) layerTok.removeChild(layerTok.firstChild);
+    while (layerUnder.firstChild) layerUnder.removeChild(layerUnder.firstChild);
+    var cur = S.turn && S.tokens.find(function (t) { return lc(t.name) === lc(S.turn); });
+    if (cur) el('ellipse', { cx: cur.x * C + 50, cy: cur.y * C + 56, rx: 78, ry: 62, fill: 'url(#spot)', class: 'glow' }, layerUnder);   // turn spotlight
     S.tokens.forEach(function (t) { if (!(drag && drag.t.id === t.id)) layerTok.appendChild(tokenNode(t)); });
     if (drag) layerTok.appendChild(drag.node);                      // the lifted token on top
   }
@@ -619,17 +695,38 @@
   var down = null, lastTap = 0;
   function dist(a, b) { return Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1])); }
   function two() { var k = Object.keys(pins); return [pins[k[0]], pins[k[1]]]; }
+  // Picking a piece up: it lifts, casts a softer shadow, leans against the way it moves and lags a little;
+  // put down, it springs back upright with a small overshoot (a damped spring, not physics).
+  var spring = { a: 0, v: 0, want: 0, raf: 0, last: null };
+  function springPose() {
+    if (!drag || !drag.node) return;
+    var w = toWorld(drag.p[0], drag.p[1]);
+    drag.node.setAttribute('transform', 'translate(' + w[0] + ' ' + (w[1] - 10) + ') rotate(' + spring.a.toFixed(2) + ' 0 40) scale(1.15)');
+  }
+  function springTick() {
+    spring.raf = 0;
+    var dt = 1 / 60;
+    if (!drag) spring.want = 0;
+    spring.v += (170 * (spring.want - spring.a) - 13 * spring.v) * dt; spring.a += spring.v * dt;
+    spring.want *= 0.86;
+    springPose();
+    if (drag || Math.abs(spring.a) + Math.abs(spring.v) > 0.05) spring.raf = requestAnimationFrame(springTick);
+  }
   function startDrag(t, p) {
     var node = tokenNode(t); node.classList.add('lifted'); node.setAttribute('filter', 'url(#lift)');
     drag = { t: t, node: node, cell: [t.x, t.y], p: p };
+    spring.last = p; spring.a = spring.v = spring.want = 0;
+    if (!spring.raf) spring.raf = requestAnimationFrame(springTick);
     svg.classList.add('dragging');
     if (!sel || sel.id !== t.id || !reach) { sel = t; reach = null; loadReach(t, function () { if (drag) { drawReach(); dragTo(drag.p); } }); }
     render(); dragTo(p);
   }
   function dragTo(p) {
+    var vx = spring.last ? p[0] - spring.last[0] : 0; spring.last = p;
+    spring.want = Math.max(-18, Math.min(18, spring.want * 0.5 - vx * 0.9));          // degrees: leans back against the motion
     drag.p = p;
     var w = toWorld(p[0], p[1]);
-    drag.node.setAttribute('transform', 'translate(' + w[0] + ' ' + (w[1] - 10) + ') scale(1.15)');
+    springPose();
     var c = [Math.floor(w[0] / C), Math.floor(w[1] / C)];
     drag.cell = c;
     while (layerPath.firstChild) layerPath.removeChild(layerPath.firstChild);
@@ -671,6 +768,7 @@
   }
   function endDrag(cancel) {
     var d = drag; drag = null; svg.classList.remove('dragging');
+    if (d && !cancel && navigator.vibrate) try { navigator.vibrate(12); } catch (_) {}
     if (layerPath) while (layerPath.firstChild) layerPath.removeChild(layerPath.firstChild);
     ruler = null;
     if (!d) return;
@@ -984,7 +1082,9 @@
     if (!snap || typeof snap !== 'object' || !('active' in snap)) return;
     heard = Date.now();
     if (!force && S && S.map && snap.rev !== undefined && snap.rev === S.rev) return;
+    var prev = S;
     S = snap; S.tokens = S.tokens || [];
+    feedback(prev);
     if (sel) {
       var nt = S.tokens.find(function (o) { return o.id === sel.id; });
       if (!nt || !canControl(nt)) { sel = null; reach = null; }
@@ -999,6 +1099,109 @@
     if (!drag) render(); else { drawReach(); status(); }
     tellParent();
   }
+  // What changed since the last picture of the table: hit points (a floating number and a shake), moves (a hop),
+  // and new effects, each started at the moment the server set, so every screen plays it together.
+  function feedback(prev) {
+    var now = Date.now();
+    S.tokens.forEach(function (t) {
+      var was = lastHp[t.id], hp = t.hp ? t.hp[0] + (t.hp[2] || 0) : null;
+      if (prev && was !== undefined && hp !== null && hp !== was) {
+        floatText(t, (hp < was ? '−' : '+') + Math.abs(hp - was), hp < was ? 'dmg' : 'heal', 0);
+        if (hp < was) { hitUntil[t.id] = now + 450; if (standees()) painter.hitToken(t.id); }
+      }
+      if (hp !== null) lastHp[t.id] = hp;
+      var pos = t.x + ',' + t.y;
+      if (prev && lastPos[t.id] && lastPos[t.id] !== pos) hopUntil[t.id] = now + 320;
+      lastPos[t.id] = pos;
+    });
+    var fx = S.fx || [], srv = Date.now() / 1000 + clockOff;
+    if (fxSeen < 0) fxSeen = fx.reduce(function (m, e) { return e.at < srv - 1.5 ? Math.max(m, e.id) : m; }, 0);   // only what is still to come
+    fx.forEach(function (e) {
+      if (e.id <= fxSeen) return;
+      fxSeen = Math.max(fxSeen, e.id);
+      var inSec = e.at - (Date.now() / 1000 + clockOff);
+      if (inSec < -3) return;
+      if (e.k === 'float') { var tk = S.tokens.find(function (o) { return o.id === e.tok; }); if (tk) floatText(tk, e.text, e.tone || 'roll', inSec); }
+      else if (e.k === 'spell') { if (painter && paintState === 'on' && painter.play) painter.play(e, inSec); else flatEffect(e, inSec); }
+    });
+    initStrip();
+  }
+  function floatText(t, text, tone, inSec) {
+    setTimeout(function () {
+      if (!layerFx || !S) return;
+      var tk = S.tokens.find(function (o) { return o.id === t.id; }) || t;
+      var top = standees() ? -(painter.standH + 30) : -60, bx = tk.x * C + 50, by = tk.y * C + 50 + top;
+      var g = el('g', { transform: 'translate(' + bx + ' ' + by + ')' }, layerFx);
+      var col = tone === 'dmg' ? '#ff5a3c' : tone === 'heal' ? '#5dff8a' : tone === 'crit' ? '#ffcf3a' : tone === 'fumble' ? '#9aa0a6' : '#fff3c4';
+      el('text', { 'font-size': tone === 'roll' || tone === 'fumble' ? 30 : 44, 'font-weight': 900, fill: col, 'text-anchor': 'middle', stroke: '#000',
+        'stroke-width': 7, 'paint-order': 'stroke', 'font-family': 'Arial Black, Arial, sans-serif' }, g).textContent = text;
+      var t0 = performance.now(), dx = (Math.random() - .5) * 30;
+      (function step() {
+        var k = (performance.now() - t0) / 1400;
+        if (k >= 1 || !g.parentNode) { if (g.parentNode) g.parentNode.removeChild(g); return; }
+        var pop = k < .12 ? .6 + k / .12 * .6 : 1.2 - Math.min(.2, (k - .12) * .8);
+        g.setAttribute('transform', 'translate(' + (bx + dx * k) + ' ' + (by - 70 * k) + ') scale(' + pop.toFixed(3) + ')');
+        g.setAttribute('opacity', (k < .7 ? 1 : 1 - (k - .7) / .3).toFixed(3));
+        requestAnimationFrame(step);
+      })();
+    }, Math.max(0, inSec * 1000));
+  }
+  // The flat map's stand-in for spell effects: a coloured flash in the spell's shape.
+  var FLAT_COL = { fire: '#ff7a1a', cold: '#9fd8ff', radiant: '#ffd75e', necrotic: '#5a3a7a', lightning: '#cfe6ff', acid: '#8fe03a',
+    poison: '#6ac24a', thunder: '#b0bcff', force: '#b08cff', psychic: '#e070d0', healing: '#7cff9c' };
+  function flatEffect(e, inSec) {
+    setTimeout(function () {
+      if (!layerFx || !e.from || !e.to) return;
+      var col = FLAT_COL[e.type] || '#a8a0ff', a = [e.from[0] * C + 50, e.from[1] * C + 50], b = [e.to[0] * C + 50, e.to[1] * C + 50];
+      var r = Math.max(1, e.size || 3) * C, g = el('g', {}, layerFx), sh = e.then || e.shape;
+      if (e.shape === 'beam' || e.shape === 'projectile') el('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: col, 'stroke-width': 10, 'stroke-linecap': 'round' }, g);
+      if (sh === 'burst' || sh === 'aura') el('circle', { cx: b[0], cy: b[1], r: r, fill: col, opacity: .45 }, g);
+      else if (e.shape === 'cone' || e.shape === 'line') {
+        var ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+        if (e.shape === 'cone') {
+          var p1 = [a[0] + Math.cos(ang - .46) * r, a[1] + Math.sin(ang - .46) * r], p2 = [a[0] + Math.cos(ang + .46) * r, a[1] + Math.sin(ang + .46) * r];
+          el('path', { d: 'M' + a + 'L' + p1 + 'L' + p2 + 'Z', fill: col, opacity: .45 }, g);
+        } else el('line', { x1: a[0], y1: a[1], x2: a[0] + Math.cos(ang) * r, y2: a[1] + Math.sin(ang) * r, stroke: col, 'stroke-width': C * .8, opacity: .45 }, g);
+      } else el('circle', { cx: b[0], cy: b[1], r: 46, fill: 'none', stroke: col, 'stroke-width': 10 }, g);
+      var t0 = performance.now();
+      (function step() {
+        var k = (performance.now() - t0) / 900;
+        if (k >= 1) { if (g.parentNode) g.parentNode.removeChild(g); return; }
+        g.setAttribute('opacity', (1 - k).toFixed(3)); requestAnimationFrame(step);
+      })();
+    }, Math.max(0, inSec * 1000));
+  }
+  // Initiative strip: the fight's order as portraits, the current turn lit, with the rolled number.
+  var initKey = '';
+  function initStrip() {
+    var box = document.getElementById('init'), order = (S && S.active && S.order) || [];
+    var key = JSON.stringify([order, S && S.turn, Object.keys(portraits).length, S && S.tokens.map(function (t) { return t.name + t.kind + t.down; })]);
+    if (key === initKey) return; initKey = key;
+    var was = box.hidden;
+    box.hidden = !order.length;
+    box.innerHTML = order.map(function (o) {
+      var t = S.tokens.find(function (x) { return lc(x.name) === lc(o.name); }) || {}, now = S.turn && lc(S.turn) === lc(o.name);
+      var art = o.name === '?' ? '' : portraits[lc(o.name)] ? o.name : (portraits[lc(baseName(o.name))] ? baseName(o.name) : '');
+      return '<div class="ic ' + esc(t.kind || 'enemy') + (now ? ' now' : '') + (t.down ? ' down' : '') + '" title="' + esc(o.name) + '">' +
+        '<span class="av">' + esc(t.label || o.name.charAt(0)) + (art ? '<img alt="" src="/portrait/' + encodeURIComponent(slug(art)) + '" onerror="this.remove()">' : '') + '</span>' +
+        '<small>' + esc(o.name.split(' ')[0]) + '</small>' + (o.init !== undefined ? '<span class="n">' + esc(String(o.init)) + '</span>' : '') + '</div>';
+    }).join('');
+    if (was !== box.hidden) setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 0);
+    var cur = box.querySelector('.now'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+  // The server's clock: a few pings, keeping the one with the shortest round trip.
+  function syncClock() {
+    var best = 1e9, n = 0;
+    (function ping() {
+      var t0 = Date.now();
+      fetch('/map/time', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+        var rtt = Date.now() - t0;
+        if (rtt < best && typeof j.t === 'number') { best = rtt; clockOff = j.t - (t0 + rtt / 2) / 1000; }
+        if (++n < 5) setTimeout(ping, 150);
+      }).catch(function () {});
+    })();
+  }
+  syncClock(); setInterval(syncClock, 5 * 60 * 1000);
   function refresh(force) {
     return fetch('/map/state', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
