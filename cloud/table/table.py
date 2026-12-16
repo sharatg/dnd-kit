@@ -398,7 +398,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     PIN_FILE = os.path.expanduser("~/.config/claude-dnd/console-pin")
     PLAYER_PATHS = {"/game", "/game/hello", "/game/spoken", "/game/bye", "/game/save", "/tts",
                     "/player-input/dice", "/player-input/ready", "/player-input/stage",
-                    "/player-input/unstage", "/map/move", "/map/undo",
+                    "/player-input/unstage", "/player-input/inspiration", "/map/move", "/map/undo", "/map/act", "/map/endturn",
                     "/hear/start"}
     PLAYER_PREFIXES = ("/hear/audio/", "/hear/stop/")
 

@@ -205,6 +205,7 @@ D5("POST", "/map/dm", {"op": "load", "map": {"name": "reachtest", "grid": ["....
 D5("POST", "/map/dm", {"op": "place", "name": "Ash", "cell": "A3", "kind": "pc"}); D5("POST", "/map/dm", {"op": "place", "name": "Corner Ghoul", "cell": "D3"}); time.sleep(.3)
 _rp = J(G(a, "GET", "/map/reach?token=Ash")); _rd = J(D5("GET", "/map/reach?token=Ash"))
 _mv = J(G(a, "POST", "/map/move", {"character": "Ash", "token": "Ash", "x": 3, "y": 2}))
+ok("a hero's action on the map reaches the table", G(a, "POST", "/map/act", {"character": "Ash", "token": "Ash", "slot": "action", "name": "Dodge"})[0] != 403)
 ok("line of sight: no reach hole where an unseen foe stands", [3, 2] in [c[:2] for c in _rp.get("cells", [])] and [3, 2] not in [c[:2] for c in _rd.get("cells", [])]
    and not _mv.get("ok") and "unseen" in json.dumps(_mv) and "Ghoul" not in json.dumps(_mv), (_rp, _mv))
 T("POST", "/game/save", {"map_vision": "off", "map_style": "classic"}); D5("POST", "/map/dm", {"op": "clear"})
