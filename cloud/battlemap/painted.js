@@ -305,7 +305,6 @@ export function makePainter(THREE, canvas, onFail) {
   };
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3322, roughness: 0.95 });
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x77706a, roughness: 0.9, flatShading: true });
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb347 });
 
   const leafGeo = (() => {                             // one lumpy canopy, reused (each tree turns and sizes it)
     const g = new THREE.IcosahedronGeometry(1, 3), a = g.attributes.position, v = new THREE.Vector3();
@@ -322,7 +321,6 @@ export function makePainter(THREE, canvas, onFail) {
   const boxGeo = new THREE.BoxGeometry(CELL, CELL, 1);
   const trunkGeo = new THREE.CylinderGeometry(8, 11, 1, 7);
   trunkGeo.rotateX(Math.PI / 2);
-  const flameGeo = new THREE.SphereGeometry(6, 8, 6);
 
   let things = [], W = 1, H = 1, animated = false, raf = 0, timer = 0, mood = MOODS.day;
   const torches = [], pool = [];
@@ -379,6 +377,343 @@ export function makePainter(THREE, canvas, onFail) {
   }
   const mtx = (x, y, z, sx, sy, sz, rz) => new THREE.Matrix4().compose(
     new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rz || 0), new THREE.Vector3(sx, sy, sz));
+
+  // ── stylised fire: one reusable piece for torches, campfires, braziers and fire spells ──────────────
+  // Three or four jagged cones nested inside each other (yellow in the middle, deep red outside), wobbled and
+  // stretched upwards by a little noise in the vertex shader: flames that lick, with no simulation.
+  const FIRE_VS = NOISE + `
+    uniform float uTime; uniform float uSeed; varying float vH;
+    void main() {
+      vec3 p = position; vH = clamp(p.z / 1.0, 0.0, 1.0);
+      float n = dnN(vec2(p.x * 3.0 + uSeed, uTime * 3.2 - p.z * 2.5));
+      float m = dnN(vec2(p.y * 3.0 - uSeed, uTime * 2.7 - p.z * 2.1));
+      p.x += (n - 0.5) * 0.55 * vH; p.y += (m - 0.5) * 0.55 * vH;
+      p.z *= 0.8 + 0.45 * dnN(vec2(uSeed, uTime * 4.0));
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+    }`;
+  const FIRE_FS = `uniform vec3 uColor; uniform float uAlpha; varying float vH;
+    void main() { gl_FragColor = vec4(uColor * (1.25 - 0.35 * vH), uAlpha * (1.0 - smoothstep(0.75, 1.0, vH))); }`;
+  const fireGeo = (() => { const g = new THREE.ConeGeometry(0.5, 1, 6, 4, true); g.rotateX(Math.PI / 2); g.translate(0, 0, 0.5); return g; })();
+  const FIRE_LAYERS = [[0xc2260f, 1.0, 0.75], [0xff6a14, 0.72, 0.85], [0xffb830, 0.48, 0.92], [0xfff0a0, 0.26, 1.0]];
+  const glowTex = (() => {                            // a soft round glow, for the light a flame throws and for sparks
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c); return t;
+  })();
+  const fires = [];
+  function makeFire(x, y, z, size, seed) {
+    const grp = new THREE.Group(); grp.position.set(x, y, z);
+    FIRE_LAYERS.forEach(([col, w, a], i) => {
+      const mat = new THREE.ShaderMaterial({ vertexShader: FIRE_VS, fragmentShader: FIRE_FS, transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+        uniforms: { uTime: time, uSeed: { value: seed * 3.1 + i * 1.7 }, uColor: { value: new THREE.Color(col) }, uAlpha: { value: a * 0.8 } } });
+      const f = new THREE.Mesh(fireGeo, mat); f.scale.set(size * w, size * w, size * (1.5 - i * 0.12)); grp.add(f);
+    });
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff8a3a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.55 }));
+    glow.scale.set(size * 5, size * 5, 1); glow.position.z = size * 0.4; grp.add(glow);
+    const n = 14, ep = new Float32Array(n * 3), life = new Float32Array(n);   // a few drifting embers
+    for (let i = 0; i < n; i++) life[i] = rnd(seed + i);
+    const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
+    const embers = new THREE.Points(eg, new THREE.PointsMaterial({ map: glowTex, color: 0xffa040, size: 5, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    grp.add(embers);
+    scene.add(grp); things.push(grp);
+    const f = { grp, glow, embers, life, size, seed, x, y, z };
+    fires.push(f);
+    return f;
+  }
+  function tickFire(f, t, dt) {
+    const fl = 0.85 + 0.15 * Math.sin(t * 9 + f.seed) * Math.sin(t * 5.3 + f.seed * 2);
+    f.glow.material.opacity = 0.42 * fl + 0.12;
+    const a = f.embers.geometry.attributes.position;
+    for (let i = 0; i < f.life.length; i++) {
+      f.life[i] += dt * (0.35 + 0.3 * rnd(i + f.seed));
+      if (f.life[i] > 1) f.life[i] = 0;
+      const L = f.life[i], s = f.seed * 7 + i;
+      a.setXYZ(i, Math.sin(s + t * 1.3) * f.size * 0.6 * L, Math.cos(s * 1.7 + t) * f.size * 0.6 * L, f.size * (0.4 + 4.5 * L));
+    }
+    a.needsUpdate = true;
+    return fl;
+  }
+
+  // ── props: small low-poly pieces the map names (their rules live in battlemap.py's PROPS) ───────────────
+  // Built from simple shapes here; a glTF prop kit can replace any kind later under the same name.
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2e, roughness: 0.85, flatShading: true });
+  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x5e3b1c, roughness: 0.9, flatShading: true });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3e, roughness: 0.55, metalness: 0.6, flatShading: true });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8d877e, roughness: 0.92, flatShading: true });
+  const clothMat = new THREE.MeshStandardMaterial({ color: 0xc8b48a, roughness: 1, flatShading: true });
+  const cyl = (r1, r2, h, seg) => { const g = new THREE.CylinderGeometry(r1, r2, h, seg || 10); g.rotateX(Math.PI / 2); return g; };
+  function part(grp, geo, mat, x, y, z, rz) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (rz) m.rotation.z = rz; m.castShadow = m.receiveShadow = true; grp.add(m); return m; }
+  const PROP_BUILD = {
+    barrel(g) { part(g, cyl(17, 15, 36, 10), woodMat, 0, 0, 18); part(g, cyl(17.6, 17.6, 3, 10), ironMat, 0, 0, 8); part(g, cyl(17.6, 17.6, 3, 10), ironMat, 0, 0, 28); },
+    crate(g, r) { part(g, new THREE.BoxGeometry(38, 38, 34), woodMat, 0, 0, 17, r * 0.6); part(g, new THREE.BoxGeometry(40, 6, 36), darkWoodMat, 0, 0, 17, r * 0.6 + 0.78); },
+    sacks(g, r) { for (let i = 0; i < 3; i++) { const m = part(g, new THREE.IcosahedronGeometry(14, 1), clothMat, (i - 1) * 16, (rnd(r + i) - 0.5) * 14, 11 + (i === 1 ? 6 : 0)); m.scale.set(1, 0.8, 0.75); } },
+    table(g) { part(g, new THREE.BoxGeometry(78, 48, 5), woodMat, 0, 0, 30); [[-32, -18], [32, -18], [-32, 18], [32, 18]].forEach(([a, b]) => part(g, new THREE.BoxGeometry(5, 5, 28), darkWoodMat, a, b, 14)); },
+    fence(g) { [-38, 0, 38].forEach(a => part(g, new THREE.BoxGeometry(6, 6, 34), darkWoodMat, a, 0, 17)); part(g, new THREE.BoxGeometry(96, 3, 6), woodMat, 0, 0, 26); part(g, new THREE.BoxGeometry(96, 3, 6), woodMat, 0, 0, 12); },
+    lowwall(g) { part(g, new THREE.BoxGeometry(100, 24, 26), stoneMat, 0, 0, 13); },
+    cart(g) { part(g, new THREE.BoxGeometry(84, 52, 24), woodMat, 0, 0, 30); [-30, 30].forEach(a => { const w = part(g, new THREE.CylinderGeometry(17, 17, 5, 12), darkWoodMat, a * 0.2, a, 17); w.rotation.x = 0; }); },
+    rock(g, r) { const m = part(g, rockGeo, stoneMat, 0, 0, 18, r * 6); m.scale.set(34, 28 + 8 * rnd(r), 26); },
+    statue(g) { part(g, new THREE.BoxGeometry(50, 50, 14), stoneMat, 0, 0, 7); part(g, cyl(13, 16, 52, 8), stoneMat, 0, 0, 40); part(g, new THREE.IcosahedronGeometry(11, 0), stoneMat, 0, 0, 73); },
+    pillar(g) { part(g, new THREE.BoxGeometry(52, 52, 10), stoneMat, 0, 0, 5); part(g, cyl(20, 20, 110, 12), stoneMat, 0, 0, 65); part(g, new THREE.BoxGeometry(52, 52, 10), stoneMat, 0, 0, 122); },
+    bookcase(g) { part(g, new THREE.BoxGeometry(92, 26, 84), darkWoodMat, 0, 0, 42); },
+    campfire(g, r, x, y) { for (let i = 0; i < 7; i++) { const a = i / 7 * 6.283; const m = part(g, rockGeo, stoneMat, Math.cos(a) * 26, Math.sin(a) * 26, 4); m.scale.set(8, 7, 6); }
+      part(g, cyl(4, 4, 44, 6), darkWoodMat, 0, 0, 6, 0.4).rotation.y = Math.PI / 2; part(g, cyl(4, 4, 44, 6), darkWoodMat, 0, 0, 7, -0.9).rotation.y = Math.PI / 2;
+      makeFire(x, y, 6, 26, r * 9); },
+    brazier(g, r, x, y) { part(g, cyl(5, 7, 36, 6), ironMat, 0, 0, 18); part(g, cyl(22, 12, 12, 10), ironMat, 0, 0, 40); makeFire(x, y, 44, 20, r * 9); },
+    torch(g, r, x, y) { part(g, cyl(3, 4, 50, 6), darkWoodMat, 0, 0, 25); makeFire(x, y, 50, 13, r * 9); },
+  };
+  function placeProps(props) {
+    (props || []).forEach((p, i) => {
+      const b = PROP_BUILD[p.kind]; if (!b) return;
+      const g = new THREE.Group(), x = p.x * CELL + 50, y = -(p.y * CELL + 50);
+      g.position.set(x, y, 0); scene.add(g); things.push(g);
+      b(g, rnd(i * 3.7 + p.x * 11 + p.y * 7), x, y);
+    });
+  }
+
+  // ── spell effects: a small reusable set, picked by shape and coloured by damage type ─────────────────
+  const FX_COL = {
+    fire: [0xfff0a0, 0xff8a1a, 0xc2260f], cold: [0xf0faff, 0xa8dcff, 0x5aa7e8], radiant: [0xfffbe0, 0xffd75e, 0xffb52e],
+    necrotic: [0x6a4a8a, 0x2b1a3a, 0x0e0812], lightning: [0xffffff, 0xcfe6ff, 0x7fb0ff], acid: [0xe8ff8a, 0x8fe03a, 0x3a7a10],
+    poison: [0xc8ff9a, 0x6ac24a, 0x2f5a1a], thunder: [0xeef2ff, 0xb0bcff, 0x6070c8], force: [0xf0e8ff, 0xb08cff, 0x6a42d0],
+    psychic: [0xffd0f6, 0xe070d0, 0x8a3090], healing: [0xeaffea, 0x7cff9c, 0xfff2a0], arcane: [0xeeeaff, 0xa8a0ff, 0x6a6ae0],
+    bludgeoning: [0xffffff, 0xd8d0c0, 0x9a9080], piercing: [0xffffff, 0xd8d0c0, 0x9a9080], slashing: [0xffffff, 0xd8d0c0, 0x9a9080],
+  };
+  const DARK = { necrotic: 1 };                         // dark wisps can't glow: they are drawn normally, not added as light
+  const PT_VS = `attribute float aSize; attribute vec3 aCol; attribute float aA; varying vec3 vC; varying float vA;
+    void main() { vC = aCol; vA = aA; gl_PointSize = aSize; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  const PT_FS = `uniform sampler2D uTex; varying vec3 vC; varying float vA;
+    void main() { vec4 t = texture2D(uTex, gl_PointCoord); gl_FragColor = vec4(vC, t.a * vA); }`;
+  const effects = [], decals = [];
+  function particles(n, dark) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    g.setAttribute('aCol', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    g.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(n), 1));
+    g.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(n), 1));
+    const m = new THREE.ShaderMaterial({ vertexShader: PT_VS, fragmentShader: PT_FS, uniforms: { uTex: { value: glowTex } }, transparent: true,
+      depthWrite: false, blending: dark ? THREE.NormalBlending : THREE.AdditiveBlending });
+    const p = new THREE.Points(g, m); p.frustumCulled = false; scene.add(p);
+    return p;
+  }
+  const cellPos = (c, z) => new THREE.Vector3(c[0] * CELL + 50, -(c[1] * CELL + 50), z === undefined ? 40 : z);
+  // Each effect is a list of particles with a start time, a life, a start and a velocity; one update moves them all.
+  function effect(ev, t0) {
+    const cols = (FX_COL[ev.type] || FX_COL.arcane).map(c => new THREE.Color(c)), dark = !!DARK[ev.type];
+    const a = cellPos(ev.from), b = cellPos(ev.to), size = Math.max(1, ev.size || 3) * CELL;
+    const P = [];      // {t, life, p:Vector3, v:Vector3, s, c}
+    const add = (t, life, p, v, s, c) => P.push({ t, life, p, v, s, c: cols[c] || cols[1] });
+    const R = () => Math.random() - 0.5;
+    let end = 0, landAt = 0;
+    const travel = Math.max(0.25, a.distanceTo(b) / 1400);
+    function burstAt(c, t, r) {
+      for (let i = 0; i < 160; i++) {
+        const d = new THREE.Vector3(R(), R(), Math.random() * 0.8).normalize().multiplyScalar(r * (0.6 + 0.6 * Math.random()) / 0.7);
+        add(t + Math.random() * 0.08, 0.5 + 0.4 * Math.random(), c.clone(), d, 14 + 22 * Math.random(), (i % 3));
+      }
+      for (let i = 0; i < 30; i++) add(t + 0.15 + Math.random() * 0.3, 1.2 + Math.random(), c.clone().add(new THREE.Vector3(R() * r, R() * r, 0)), new THREE.Vector3(R() * 20, R() * 20, 40 + 40 * Math.random()), 18 + 14 * Math.random(), 2);
+      end = Math.max(end, t + 1.6);
+    }
+    const shape = ev.shape || 'projectile';
+    if (shape === 'projectile') {
+      const dir = b.clone().sub(a);
+      for (let i = 0; i < 70; i++) {                       // the bright head and its trail
+        const f = i / 70, t = f * travel;
+        add(t, 0.35, a.clone().addScaledVector(dir, f), new THREE.Vector3(R() * 30, R() * 30, R() * 30), 22 - 8 * Math.random(), i % 3);
+      }
+      landAt = travel; end = travel + 0.4;
+      if (ev.then === 'burst') burstAt(b, travel, size);
+      else for (let i = 0; i < 40; i++) add(travel, 0.45, b.clone(), new THREE.Vector3(R(), R(), Math.random()).normalize().multiplyScalar(160), 14, i % 3);
+    } else if (shape === 'beam') {
+      const dir = b.clone().sub(a);
+      for (let i = 0; i < 220; i++) { const f = Math.random(); add(f * 0.12, 0.55 + 0.3 * Math.random(), a.clone().addScaledVector(dir, f).add(new THREE.Vector3(R() * 6, R() * 6, R() * 6)), new THREE.Vector3(R() * 14, R() * 14, R() * 14), 10 + 10 * Math.random(), i % 3); }
+      landAt = 0.12; end = 0.9;
+      for (let i = 0; i < 40; i++) add(0.12, 0.4, b.clone(), new THREE.Vector3(R(), R(), Math.random()).normalize().multiplyScalar(140), 12, i % 3);
+    } else if (shape === 'burst') {
+      burstAt(b, 0, size); landAt = 0;
+    } else if (shape === 'cone' || shape === 'line') {
+      const dir = b.clone().sub(a); dir.z = 0; if (dir.lengthSq() < 1) dir.set(0, -1, 0); dir.normalize();
+      const side = new THREE.Vector3(-dir.y, dir.x, 0);
+      for (let i = 0; i < 300; i++) {
+        const spread = shape === 'cone' ? (Math.random() - 0.5) * 0.93 : 0;     // about 53 degrees
+        const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), spread);
+        const off = shape === 'line' ? side.clone().multiplyScalar(R() * CELL * 0.8) : new THREE.Vector3();
+        const speed = size / 0.55 * (0.75 + 0.35 * Math.random());
+        add(Math.random() * 0.35, 0.55, a.clone().add(off), d.multiplyScalar(speed).add(new THREE.Vector3(0, 0, R() * 40)), 14 + 18 * Math.random(), i % 3);
+      }
+      landAt = 0.3; end = 1.1;
+    } else if (shape === 'aura') {
+      for (let i = 0; i < 260; i++) {
+        const ang = Math.random() * 6.283, r = size * (0.25 + 0.75 * Math.sqrt(Math.random()));
+        const p = b.clone().add(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, -30 + 60 * Math.random()));
+        add(Math.random() * 1.6, 0.9 + 0.6 * Math.random(), p, new THREE.Vector3(-Math.sin(ang) * 90, Math.cos(ang) * 90, 25), 14 + 14 * Math.random(), i % 3);
+      }
+      landAt = 0; end = 2.8;
+    } else {                                                  // touch / glow: light rising round the target
+      for (let i = 0; i < 120; i++) { const ang = Math.random() * 6.283, r = 18 + 22 * Math.random();
+        add(Math.random() * 0.8, 0.8 + 0.4 * Math.random(), b.clone().add(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, -35)), new THREE.Vector3(-Math.sin(ang) * 40, Math.cos(ang) * 40, 90 + 40 * Math.random()), 12 + 10 * Math.random(), i % 3); }
+      landAt = 0.3; end = 1.6;
+    }
+    const pts = particles(P.length, dark);
+    const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: cols[1], transparent: true, blending: dark ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
+    flash.position.copy(shape === 'cone' || shape === 'line' ? a : b); scene.add(flash);
+    const light = pool[pool.length - 1 - (effects.length % 3)];
+    const fx = { ev, t0, P, pts, flash, light, end, landAt, decal: false,
+      done() { scene.remove(pts); pts.geometry.dispose(); pts.material.dispose(); scene.remove(flash); flash.material.dispose(); } };
+    effects.push(fx);
+    return fx;
+  }
+  function tickEffect(fx, now) {
+    const t = now - fx.t0, g = fx.pts.geometry, pos = g.attributes.position, col = g.attributes.aCol, sz = g.attributes.aSize, al = g.attributes.aA;
+    const dpr = renderer.getPixelRatio();
+    fx.P.forEach((q, i) => {
+      const k = (t - q.t) / q.life;
+      if (k < 0 || k > 1) { al.setX(i, 0); return; }
+      const e = k * q.life;
+      pos.setXYZ(i, q.p.x + q.v.x * e, q.p.y + q.v.y * e, q.p.z + q.v.z * e * (1 - 0.3 * k));
+      col.setXYZ(i, q.c.r, q.c.g, q.c.b); sz.setX(i, q.s * dpr * (1 - 0.5 * k)); al.setX(i, Math.sin(Math.PI * Math.min(1, k * 1.3)) * 0.95);
+    });
+    pos.needsUpdate = col.needsUpdate = sz.needsUpdate = al.needsUpdate = true;
+    const lt = t - fx.landAt, fl = lt > 0 ? Math.max(0, 1 - lt / 0.6) : 0;
+    fx.flash.material.opacity = fl * 0.9; fx.flash.scale.setScalar(Math.max(1, fx.ev.size || 3) * CELL * (0.8 + lt));
+    if (lt > 0 && fl > 0 && !DARK[fx.ev.type]) { fx.light.position.copy(fx.flash.position); fx.light.position.z = 80; fx.light.color.copy(fx.flash.material.color); fx.light.intensity = 2200 * fl; fx.light.distance = 700; fx.lit = true; }
+    if (lt > 0 && !fx.decal) { fx.decal = true; leaveMark(fx.ev); }
+    return t < fx.end;
+  }
+  // A light mark where an effect lands (scorch, frost, acid), fading after a few rounds.
+  const MARK = { fire: 0x1a0e08, cold: 0xdaf0ff, acid: 0x6a8a1a, lightning: 0x221a14, necrotic: 0x1a1020, radiant: 0xfff0b0 };
+  function leaveMark(ev) {
+    if (!MARK[ev.type] || ['touch', 'glow', 'aura'].includes(ev.shape)) return;
+    const big = ev.then === 'burst' || ev.shape === 'burst', r = big ? Math.max(1, ev.size || 3) * CELL : CELL * 0.6;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2), new THREE.MeshBasicMaterial({ map: glowTex, color: MARK[ev.type], transparent: true,
+      opacity: ev.type === 'cold' || ev.type === 'radiant' ? 0.45 : 0.6, depthWrite: false,
+      blending: ev.type === 'cold' || ev.type === 'radiant' ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    if (ev.shape === 'cone' || ev.shape === 'line') {
+      const a = cellPos(ev.from, 0), b = cellPos(ev.to, 0), d = b.clone().sub(a).setZ(0).normalize().multiplyScalar(Math.max(1, ev.size || 3) * CELL * 0.5);
+      m.position.copy(a).add(d); m.scale.set(ev.shape === 'line' ? 0.5 : 0.9, 0.9, 1);
+    } else m.position.copy(cellPos(ev.to, 0));
+    m.position.z = 0.8; m.rotation.z = Math.random() * 6.28;
+    scene.add(m); decals.push({ m, born: performance.now() / 1000, base: m.material.opacity });
+    while (decals.length > 14) { const o = decals.shift(); scene.remove(o.m); o.m.geometry.dispose(); o.m.material.dispose(); }
+  }
+  function play(ev, startsIn) {          // startsIn: seconds from now (screens share the moment through the table's clock)
+    if (!ev || ev.k !== 'spell') return;
+    effect(ev, performance.now() / 1000 + Math.max(0, startsIn || 0));
+    draw();
+  }
+
+  // ── standees: an acrylic-style token with the portrait on front and back, in a round coloured base ──
+  // The map's squares and the SVG stay the truth (taps, rings, HP bars); this only draws the pieces, and
+  // moves them with springs: a hop when they move, a lean and lag while dragged, a shake and flash when hit.
+  const SIDE_COL = { pc: 0x2fa84f, ally: 0x3a7bd5, enemy: 0xc43a2f };
+  const STAND_W = 66, STAND_H = 118;
+  const picCache = {};
+  function picFor(name, label, url, col) {
+    const key = (url || '') + '|' + name + '|' + col;
+    if (picCache[key]) return picCache[key];
+    const c = document.createElement('canvas'); c.width = 128; c.height = 228;
+    const g = c.getContext('2d');
+    g.fillStyle = '#' + new THREE.Color(col).multiplyScalar(0.55).getHexString(); g.fillRect(0, 0, 128, 228);
+    g.fillStyle = '#fff'; g.font = 'bold 54px Arial'; g.textAlign = 'center'; g.fillText(label || '?', 64, 134);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const front = tex.clone(); front.repeat.set(1, -1); front.offset.set(0, 1); front.needsUpdate = true;   // the face toward the camera is built upside down
+    const both = { back: tex, front };
+    if (url) {
+      const img = new Image();
+      img.onload = () => {
+        const s = Math.max(128 / img.width, 228 / img.height), w = img.width * s, h = img.height * s;     // cover, like a sticker
+        g.drawImage(img, (128 - w) / 2, (228 - h) / 2, w, h); tex.needsUpdate = true; front.needsUpdate = true; draw();
+      };
+      img.src = url;
+    }
+    picCache[key] = both;
+    return both;
+  }
+  const standees = {};       // id -> {grp, card, base, x, y, hop, shake, tiltX, tiltY, vx, vy, lift, mats}
+  const baseGeo = cyl(32, 34, 7, 24), cardGeo = new THREE.BoxGeometry(STAND_W, 5, STAND_H);
+  cardGeo.translate(0, 0, STAND_H / 2 + 5);
+  const bevelGeo = cyl(29, 31, 3, 24);
+  function setTokens(list) {
+    const seen = {};
+    (list || []).forEach(t => {
+      seen[t.id] = 1;
+      const col = t.down ? 0x666666 : (SIDE_COL[t.kind] || SIDE_COL.enemy);
+      let s = standees[t.id];
+      const wx = t.x * CELL + 50, wy = -(t.y * CELL + 50);
+      if (!s) {
+        const grp = new THREE.Group(), edge = new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.1 });
+        const face = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.05 }), faceF = face.clone();
+        const card = new THREE.Mesh(cardGeo, [edge, edge, face, faceF, edge, edge]);   // +x -x +y -y +z -z: portrait on front and back
+        const base = new THREE.Mesh(baseGeo, edge); base.position.z = 3.5;
+        const rim = new THREE.Mesh(bevelGeo, new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 0.6 })); rim.position.z = 7.5;
+        [card, base, rim].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
+        const tilt = new THREE.Group(); tilt.add(card);
+        grp.add(base, rim, tilt); grp.position.set(wx, wy, 0); scene.add(grp);
+        s = standees[t.id] = { grp, tilt, card, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
+      }
+      const key = [t.name, t.label, t.art || '', col].join('|');
+      if (s.key !== key) {
+        s.key = key; s.edge.color.setHex(col);
+        const pic = picFor(t.name, t.label, t.art, col);
+        s.face.map = pic.back; s.faceF.map = pic.front; s.face.needsUpdate = s.faceF.needsUpdate = true;
+      }
+      s.down = !!t.down;
+      if (!s.drag && (Math.abs(s.x - wx) > 1 || Math.abs(s.y - wy) > 1)) {      // moved: hop to the new square
+        s.from = [s.grp.position.x, s.grp.position.y]; s.x = wx; s.y = wy; s.hop = performance.now() / 1000;
+      }
+    });
+    Object.keys(standees).forEach(id => { if (!seen[id]) { const s = standees[id]; scene.remove(s.grp); delete standees[id]; } });
+    draw();
+  }
+  function hitToken(id) { const s = standees[id]; if (s) { s.shake = performance.now() / 1000; draw(); } }
+  // While a piece is held: it hangs from the grab point, so it tilts against the way it moves and lags behind.
+  function dragToken(id, wx, wy) {
+    const s = standees[id]; if (!s) return;
+    const now = performance.now() / 1000, p = [wx, -wy];
+    if (!s.drag) { s.drag = { p, last: p, t: now, vx: 0, vy: 0 }; s.liftV = 0; }
+    const d = s.drag, dt = Math.max(0.016, now - d.t);
+    d.vx = d.vx * 0.6 + 0.4 * (p[0] - d.last[0]) / dt; d.vy = d.vy * 0.6 + 0.4 * (p[1] - d.last[1]) / dt;
+    d.last = p; d.t = now; d.p = p; draw();
+  }
+  function dropToken(id, put) {          // put: the piece lands (a little bounce); otherwise it springs back
+    const s = standees[id]; if (!s || !s.drag) return;
+    s.drag = null; s.land = performance.now() / 1000; s.put = !!put; draw();
+  }
+  function tickStandees(now, dt) {
+    let busy = false;
+    const k = 170, damp = 14;                             // spring stiffness and damping: settles with a small overshoot
+    for (const id in standees) {
+      const s = standees[id], g = s.grp;
+      let tx = s.x, ty = s.y, z = 0, wantAx = 0, wantAy = 0, wantLift = 0;
+      if (s.drag) {
+        tx = s.drag.p[0]; ty = s.drag.p[1]; wantLift = 22;
+        wantAx = Math.max(-0.5, Math.min(0.5, s.drag.vy * 0.0016));   // leans back against the way it travels
+        wantAy = Math.max(-0.5, Math.min(0.5, -s.drag.vx * 0.0016));
+        s.drag.vx *= 0.85; s.drag.vy *= 0.85; busy = true;
+        g.position.x += (tx - g.position.x) * Math.min(1, dt * 18); g.position.y += (ty - g.position.y) * Math.min(1, dt * 18);
+      } else if (s.from) {
+        const f = Math.min(1, (now - s.hop) / 0.32), e = f * f * (3 - 2 * f);
+        g.position.x = s.from[0] + (tx - s.from[0]) * e; g.position.y = s.from[1] + (ty - s.from[1]) * e;
+        z = Math.sin(Math.PI * f) * 26; if (f >= 1) s.from = null; busy = true;
+      } else { g.position.x = tx; g.position.y = ty; }
+      s.wx += (k * (wantAx - s.ax) - damp * s.wx) * dt; s.ax += s.wx * dt;
+      s.wy += (k * (wantAy - s.ay) - damp * s.wy) * dt; s.ay += s.wy * dt;
+      s.liftV += (k * (wantLift - s.lift) - damp * s.liftV) * dt; s.lift += s.liftV * dt;
+      if (Math.abs(s.wx) + Math.abs(s.wy) + Math.abs(s.liftV) > 0.02) busy = true;
+      s.tilt.rotation.x = s.ax + (s.down ? 1.35 : 0); s.tilt.rotation.y = s.ay;
+      let sx = 0;
+      const sh = now - s.shake;
+      if (s.shake && sh < 0.45) { sx = Math.sin(sh * 70) * 7 * (1 - sh / 0.45); s.edge.emissive.setHex(0xff2010); s.edge.emissiveIntensity = 1.2 * (1 - sh / 0.45); busy = true; }
+      else if (s.shake) { s.shake = 0; s.edge.emissiveIntensity = 0; }
+      g.position.x += sx; g.position.z = z + Math.max(0, s.lift);
+      if (s.land) { const l = now - s.land; if (l < 0.3) busy = true; else s.land = 0; }
+    }
+    return busy;
+  }
+  function onEvent(ev, startsIn) { if (ev && ev.k === 'spell') play(ev, startsIn); }
+
 
   function setMap(m) {
     clearThings();
@@ -445,12 +780,13 @@ export function makePainter(THREE, canvas, onFail) {
     if (lm) { const c = new THREE.Color(); leaves.forEach((_, i) => { c.setHSL(0.27 + 0.05 * rnd(i + 3), 0.45, 0.24 + 0.08 * rnd(i + 9)); lm.setColorAt(i, c); }); }
     inst(rockGeo, rockMat, rocks, true);
 
-    torches.length = 0;
+    torches.length = 0; fires.length = 0;
+    placeProps(m.props);
     (m.lights || []).forEach((cell, i) => {
       const mm = /^([A-Za-z])(\d+)$/.exec(String(cell)); if (!mm) return;
       const x = mm[1].toUpperCase().charCodeAt(0) - 65, y = +mm[2] - 1;
-      const f = new THREE.Mesh(flameGeo, flameMat); f.position.set(x * CELL + 50, -(y * CELL + 50), 40);
-      scene.add(f); things.push(f); torches.push({ x: x * CELL + 50, y: -(y * CELL + 50), seed: i * 1.7 });
+      makeFire(x * CELL + 50, -(y * CELL + 50), 30, 14, i * 1.7 + 0.3);
+      torches.push({ x: x * CELL + 50, y: -(y * CELL + 50), seed: i * 1.7 });
     });
 
     mood = MOODS[m.mood] || MOODS.day;
@@ -482,6 +818,7 @@ export function makePainter(THREE, canvas, onFail) {
       }));
       fogPlane.position.set(W / 2, -H / 2, 160); scene.add(fogPlane);
     }
+    fires.forEach((f, i) => { if (!torches.some(t => t.x === f.x && t.y === f.y)) torches.push({ x: f.x, y: f.y, seed: f.seed, z: f.z }); });
     animated = water || torches.length > 0 || !!flakes || !!fogPlane || m.mood === 'night' || m.mood === 'dusk';
     draw();
   }
@@ -507,15 +844,25 @@ export function makePainter(THREE, canvas, onFail) {
     draw();
   }
 
+  let lastT = performance.now() / 1000;
   function frame() {
     raf = 0;
     if (dead) return;
+    let busy = false;
     try {
-      const t = performance.now() / 1000;
+      const t = performance.now() / 1000, dt = Math.min(0.05, t - lastT); lastT = t;
       time.value = t;
+      for (const f of fires) tickFire(f, t, dt);
+      for (let i = effects.length - 1; i >= 0; i--) {
+        const fx = effects[i];
+        if (t < fx.t0) { busy = true; continue; }
+        if (!tickEffect(fx, t)) { if (fx.lit) fx.light.intensity = 0; fx.done(); effects.splice(i, 1); } else busy = true;
+      }
+      for (const d of decals) d.m.material.opacity = d.base * Math.max(0, 1 - (t - d.born) / 90);     // about 15 rounds
+      if (tickStandees(t, dt)) busy = true;
       let li = 0;
       for (const tc of torches) {
-        if (li >= pool.length) break;
+        if (li >= pool.length - 3) break;             // the last three lights are kept for spell flashes
         const l = pool[li++], fl = 1 + 0.12 * Math.sin(t * 9 + tc.seed) + 0.07 * Math.sin(t * 23 + tc.seed * 3);
         l.position.set(tc.x, tc.y, 60); l.intensity = 900 * mood.torch * fl; l.color.setHex(0xffa24a); l.distance = 520;
       }
@@ -526,7 +873,8 @@ export function makePainter(THREE, canvas, onFail) {
           l.intensity = 750 * (mood === MOODS.night ? 1 : 0.5); l.color.setHex(0xffdcae); l.distance = 480;
         }
       }
-      for (; li < pool.length; li++) pool[li].intensity = 0;
+      for (; li < pool.length - 3; li++) pool[li].intensity = 0;
+      if (!effects.length) for (; li < pool.length; li++) pool[li].intensity = 0;
       if (flakes) {
         const a = flakes.geometry.attributes.position;
         for (let i = 0; i < a.count; i++) {
@@ -538,16 +886,19 @@ export function makePainter(THREE, canvas, onFail) {
       }
       renderer.render(scene, cam);
     } catch (e) { fail(e && e.message || String(e)); return; }
-    if (animated && !document.hidden && !timer) timer = setTimeout(() => { timer = 0; draw(); }, 40);
+    if (busy && !document.hidden) draw();           // effects and moving pieces: every frame
+    else if (animated && !document.hidden && !timer) timer = setTimeout(() => { timer = 0; draw(); }, 40);
   }
   function draw() { if (!raf && !dead) raf = requestAnimationFrame(frame); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) draw(); });
 
   function dispose() {
     dead = true; clearThings();
+    effects.forEach(fx => fx.done()); effects.length = 0;
+    for (const id in standees) scene.remove(standees[id].grp);
     try { renderer.dispose(); } catch (_) {}
   }
   // a first draw now finds shader problems at once
   try { renderer.compile(scene, cam); } catch (e) { fail(e && e.message || String(e)); }
-  return { setMap, setView, resize, setHeroes, dispose, renderer };
+  return { setMap, setView, resize, setHeroes, dispose, renderer, setTokens, hitToken, dragToken, dropToken, play: onEvent, standH: STAND_H * LEAN };
 }

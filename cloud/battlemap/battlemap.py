@@ -84,6 +84,60 @@ COVER_AC = {"half": 2, "three_quarters": 5}
 COVER_WORDS = {"half": "half cover", "three_quarters": "three-quarters cover", "total": "total cover"}
 CREATURE_HEIGHT = 6                                   # a creature in the way gives half cover (PHB) up to this high
 ACTION_SLOTS = ("action", "bonus", "reaction")
+
+# ── spell effects ────────────────────────────────────────────────────────────
+# A small set of reusable effects: a spell is tagged by shape and damage type, from its rules text,
+# so most spells need no choice at all; the DM picks only for odd ones (bmap.py cast --shape/--type).
+FX_SHAPES = ("projectile", "beam", "burst", "cone", "line", "aura", "touch", "glow")
+FX_TYPES = ("acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison",
+            "psychic", "radiant", "slashing", "thunder", "healing", "arcane")
+_SRD: dict = {}
+
+
+def srd_spell(name: str) -> Optional[dict]:
+    if not _SRD:
+        here = os.path.dirname(os.path.abspath(__file__))
+        for p in (os.path.join(here, "..", "data", "dnd5e_srd.json"),
+                  os.path.join(here, "..", "dm-plugin", "skills", "dnd", "data", "dnd5e_srd.json")):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    for x in json.load(f).get("spells", []):
+                        _SRD[re.sub(r"[^a-z]", "", x["name"].lower())] = x
+                break
+            except (OSError, ValueError, KeyError):
+                continue
+    return _SRD.get(re.sub(r"[^a-z]", "", (name or "").lower()))
+
+
+def spell_fx(sp: dict) -> dict:
+    """{"shape", "then", "type", "size"} for a spell, read from its SRD text (size in squares)."""
+    d = (sp.get("description") or "").lower()
+    rng = (sp.get("range") or "").lower()
+    kinds = re.findall(r"\b(" + "|".join(FX_TYPES[:-2]) + r") damage", d)
+    kinds = [k for k in kinds if k not in ("bludgeoning", "piercing", "slashing")] or kinds   # the magic one shows
+    typ = kinds[0] if kinds else ("healing" if re.search(r"regains? (a number of )?hit points|regain hit points", d) else "arcane")
+    size = 0
+    a = re.search(r"(\d+)-foot[- ](radius|cone|line|cube|square|sphere|emanation)", d + " " + rng)
+    if a:
+        size = max(1, int(a.group(1)) // 5)
+    shape, then = "glow", None
+    if re.search(r"\d+-foot cone|in a cone", d + " " + rng):
+        shape = "cone"
+    elif re.search(r"\d+-foot line|line \d+ feet|a line ", d + " " + rng):
+        shape = "line"
+    elif rng.startswith("self") and re.search(r"radius|sphere|cube|aura|around you|emanat", d + " " + rng):
+        shape = "aura"
+    elif re.search(r"radius|sphere|cube|cylinder", d) and not rng.startswith("self"):
+        shape, then = ("projectile", "burst") if re.search(r"streak|bead|flashes|hurl|ball", d) else ("burst", None)
+    elif "ray" in d.split("spell attack")[0][-200:] or re.search(r"\bbeam\b|\bray\b", d):
+        shape = "beam"
+    elif rng.startswith("touch"):
+        shape = "touch"
+    elif "spell attack" in d or re.search(r"\bdart|\bbolt|\bmote|\bhurl", d):
+        shape = "projectile"
+    elif rng.startswith("touch"):
+        shape = "touch"
+    return {"shape": shape, "then": then, "type": typ, "size": size or (4 if shape in ("burst", "aura") else 3)}
 MOODS = ("day", "dusk", "night", "snow", "fog")
 DEFAULT_LEGEND = {
     ".": "grass", "_": "floor", "=": "wood", ":": "stone", ",": "street",
@@ -118,6 +172,8 @@ class Battlemap:
         self.clients: list[queue.Queue] = []
         self.clients_lock = threading.Lock()
         self.on_pc_moved: Optional[Callable[[str], None]] = None
+        self.get_players: Callable[[], list] = lambda: []
+        self.get_order: Callable[[], list] = lambda: []
         self.s = self._blank()
         self._load()
 
@@ -420,6 +476,10 @@ class Battlemap:
 
     # ── public snapshot ──────────────────────────────────────────────────────
     def snapshot(self) -> dict:
+        try:
+            sheets = {str(p.get("name", "")).lower(): p for p in self.get_players() or [] if isinstance(p, dict)}
+        except Exception:
+            sheets = {}
         with self.lock:
             key, cur, rnd = self.turn_key()
             toks = []
@@ -432,6 +492,14 @@ class Battlemap:
                 d["left"] = self.budget(t)
                 d["dash"] = bool(self.turn_rec(t).get("dash"))
                 d["z"] = self.ground(t["x"], t["y"])
+                p = sheets.get(t["name"].lower())
+                if p and isinstance(p.get("hp"), dict) and p["hp"].get("max"):
+                    d["hp"] = [int(p["hp"].get("current") or 0), int(p["hp"]["max"]), int(p["hp"].get("temp") or 0)]
+                    d["conds"] = [c if isinstance(c, str) else c.get("name", "") for c in p.get("conditions") or []][:6]
+                else:
+                    if t.get("hp"):
+                        d["hp"] = list(t["hp"]) + [0]
+                    d["conds"] = list(t.get("conds") or [])[:6]
                 if t["kind"] in ("pc", "ally"):
                     d["turn"] = self.turn_view(t)
                 toks.append(d)
@@ -439,8 +507,23 @@ class Battlemap:
             ct = self.token(cur) if cur else None
             plan = self.plan_text(ct) if ct and ct.get("kind") in ("pc", "ally") else []
             return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks, "style": self.style(), "plan": plan,
-                    "turn": cur, "round": rnd, "rev": self.s["rev"],
+                    "turn": cur, "round": rnd, "rev": self.s["rev"], "now": time.time(),
+                    "fx": self.s.get("fx", [])[-12:], "order": self._order(),
                     "log": self.s["log"][-6:]}
+
+    def _order(self) -> list:
+        """The fight's turn order for the initiative strip: [{"name", "init"}] (init when the DM gave it)."""
+        out = []
+        try:
+            for o in self.get_order() or []:
+                if isinstance(o, str):
+                    out.append({"name": o})
+                elif isinstance(o, dict) and o.get("name"):
+                    v = o.get("init", o.get("initiative"))
+                    out.append({"name": str(o["name"]), **({"init": v} if v is not None else {})})
+        except Exception:
+            pass
+        return out[:24]
 
     def _game(self) -> dict:
         """The table's game settings (re-read only when the file changes)."""
@@ -536,6 +619,18 @@ class Battlemap:
         out = dict(snap)
         out["tokens"] = [t for t in snap["tokens"] if t not in hidden]
         out["plan"] = [p for p in snap.get("plan") or [] if not any(n in p.lower() for n in [t["name"].lower() for t in hidden])]
+        hid = {t["id"] for t in hidden}
+        out["order"] = [o if o["name"].lower() not in names else {"name": "?"} for o in snap.get("order") or []]
+        fx = []
+        for e in snap.get("fx") or []:               # an unseen foe's effect lands, but doesn't show where it came from
+            if e.get("tok") in hid or e.get("tgt") in hid:
+                continue
+            if e.get("src") in hid:
+                e = dict(e, src=None, **{"from": e.get("to")})
+                if e.get("shape") in ("projectile", "beam"):
+                    e["shape"], e["then"] = (e.get("then") or "glow"), None
+            fx.append(e)
+        out["fx"] = fx
         names = [t["name"].lower() for t in hidden]
         out["log"] = [ln for ln in snap.get("log") or [] if not any(n in ln.lower() for n in names)]
         if snap.get("turn") and str(snap["turn"]).lower() in names:
@@ -562,6 +657,35 @@ class Battlemap:
             self.s["log"] = (self.s["log"] + [note])[-30:]
         self._save()
         self.broadcast()
+
+    # ── effects and floating numbers ─────────────────────────────────────────
+    def event(self, ev: dict, delay: float = 0.0) -> dict:
+        """Something every screen plays at the same moment: `at` is server time (a little ahead, so slow screens
+        catch up; or later, to land on a word of the narration). Screens sync their clocks with /map/time."""
+        with self.lock:
+            self.s["fx_seq"] = int(self.s.get("fx_seq", 0)) + 1
+            ev = dict(ev, id=self.s["fx_seq"], at=round(time.time() + 0.5 + max(0.0, min(float(delay or 0), 120.0)), 3))
+            self.s["fx"] = (self.s.get("fx", []) + [ev])[-30:]
+            self._changed()
+            return ev
+
+    def cast(self, caster: dict, spell: str, *, at: Optional[tuple] = None, target: Optional[dict] = None,
+             shape: str = "", typ: str = "", delay: float = 0.0) -> tuple[bool, str]:
+        sp = srd_spell(spell)
+        fx = spell_fx(sp) if sp else {"shape": "projectile", "then": None, "type": "arcane", "size": 3}
+        if shape:
+            parts = [p for p in re.split(r"[+,> ]+", shape.lower()) if p in FX_SHAPES]
+            if parts:
+                fx["shape"], fx["then"] = parts[0], (parts[1] if len(parts) > 1 else None)
+        if typ and typ.lower() in FX_TYPES:
+            fx["type"] = typ.lower()
+        to = [target["x"], target["y"]] if target else (list(at) if at else [caster["x"], caster["y"]])
+        if fx["shape"] in ("aura",) and not at and not target:
+            to = [caster["x"], caster["y"]]
+        ev = self.event({"k": "spell", "name": sp["name"] if sp else spell, "from": [caster["x"], caster["y"]], "to": to,
+                         "src": caster["id"], "tgt": target["id"] if target else None, **fx}, delay)
+        return True, (f"{ev['name']}: {fx['shape']}" + (f" then {fx['then']}" if fx["then"] else "") +
+                      f", {fx['type']}, from {cell_name(caster['x'], caster['y'])} to {cell_name(*to)}")
 
     # ── moves ────────────────────────────────────────────────────────────────
     def move(self, t: dict, x: int, y: int, *, who: str, force: bool = False) -> tuple[bool, str]:
@@ -826,6 +950,8 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
 
     os.makedirs(maps_dir, exist_ok=True)
     bm = Battlemap(state_file, maps_dir, get_turn)
+    bm.get_players = lambda: (get_stats() or {}).get("players") or []
+    bm.get_order = lambda: ((get_stats() or {}).get("turn_order") or {}).get("order") or []
 
     def _err(msg, code=400):
         return jsonify({"ok": False, "error": msg}), code
@@ -847,6 +973,11 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         if name not in ("three.module.js", "three.core.js", "painted.js"):
             return "Not found", 404
         return send_from_directory(three_dir, name, mimetype="text/javascript", max_age=0 if name == "painted.js" else 86400)
+
+    @app.route("/map/time")
+    def bm_time():
+        """The table's clock, so every screen starts an effect (or the narration) at the same moment."""
+        return jsonify({"t": time.time()})
 
     @app.route("/map/img/<path:fn>")
     def bm_img(fn):
@@ -1060,6 +1191,44 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 info = PROPS.get(kind)
                 return jsonify({"ok": True, "msg": (f"{kind} at {cell_name(*c)}" + (f" ({info['cover'] or 'no'} cover)" if info else " (unknown prop: no rules)"))
                                 if kind and kind != "none" else f"Cleared {cell_name(*c)}."})
+            if op in ("hit", "heal", "hp", "cond", "float", "cast", "fx"):
+                t = bm.token(d.get("name", ""))
+                if not t:
+                    return _err(f"No token called {d.get('name')!r}.", 404)
+                hero = t["name"].lower() in side
+                if op in ("hit", "heal", "hp") and hero:
+                    return _err(f"{t['name']} is a hero: change their HP with push_stats.py (the map follows it).", 409)
+                if op in ("hit", "heal"):
+                    n = max(0, int(d.get("amount") or 0))
+                    if not t.get("hp"):
+                        return _err(f"Give {t['name']} hit points first: bmap.py hp \"{t['name']}\" 7 7", 409)
+                    cur, mx = t["hp"]
+                    cur = max(0, cur - n) if op == "hit" else min(mx, cur + n)
+                    t["hp"] = [cur, mx]
+                    if op == "hit" and cur == 0:
+                        t["down"] = True
+                    bm._changed(f"{t['name']} {'takes ' + str(n) if op == 'hit' else 'heals ' + str(n)} ({cur}/{mx})")
+                    return jsonify({"ok": True, "msg": f"{t['name']} {cur}/{mx} HP" + (" — down!" if cur == 0 else "")})
+                if op == "hp":
+                    cur, mx = int(d.get("cur") or 0), int(d.get("max") or d.get("cur") or 1)
+                    t["hp"] = [max(0, cur), max(1, mx)]
+                    bm._changed()
+                    return jsonify({"ok": True, "msg": f"{t['name']} {t['hp'][0]}/{t['hp'][1]} HP"})
+                if op == "cond":
+                    if hero:
+                        return _err(f"{t['name']} is a hero: set conditions with push_stats.py (the map follows it).", 409)
+                    t["conds"] = [c.strip().title() for c in str(d.get("conds", "")).split(",") if c.strip()][:6]
+                    bm._changed()
+                    return jsonify({"ok": True, "msg": f"{t['name']}: {', '.join(t['conds']) or 'no conditions'}"})
+                if op == "float":
+                    ev = bm.event({"k": "float", "tok": t["id"], "text": str(d.get("text", ""))[:40],
+                                   "tone": d.get("tone") or "roll"}, float(d.get("delay") or 0))
+                    return jsonify({"ok": True, "msg": f"Shown over {t['name']}: {ev['text']}"})
+                tgt = bm.token(d.get("target", "")) if d.get("target") else None
+                at = parse_cell(d.get("cell", "")) if d.get("cell") else None
+                ok, msg = bm.cast(t, str(d.get("spell", "") or d.get("shape", "effect")), at=at, target=tgt,
+                                  shape=str(d.get("shape", "")), typ=str(d.get("type", "")), delay=float(d.get("delay") or 0))
+                return jsonify({"ok": ok, "msg": msg})
             if op == "cover":
                 a, b = bm.token(d.get("name", "")), bm.token(d.get("target", ""))
                 if not a or not b:
@@ -1119,6 +1288,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         # A turn change (/stats) changes who may move and how far — refresh maps.
         if request.path == "/stats" and request.method == "POST":
             try:
+                bm.s["rev"] += 1          # hit points and conditions live in the stats: screens must redraw
                 bm.broadcast()
             except Exception:
                 pass
