@@ -31,8 +31,9 @@ vec2 dnV(vec2 p) { vec2 i = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0;
 
 const GROUND = `
 uniform sampler2D uMap; uniform sampler2D uField; uniform vec2 uSize; uniform float uTime; uniform float uSnow;
+uniform vec4 uDrops[12];
 varying vec2 vP;
-vec2 gRip;
+vec2 gRip; float gRing;
 float dnT(vec2 c) {
   if (c.x < 0.0 || c.y < 0.0 || c.x >= uSize.x || c.y >= uSize.y) return 14.0;
   return floor(texture2D(uMap, (c + 0.5) / uSize).r * 255.0 / 10.0 + 0.5);
@@ -90,6 +91,15 @@ vec3 dnWater(vec2 p, float e, float dep, out float wet) {
   gr += 0.60 * cos(dot(p, vec2(-0.5, 0.85)) * 0.07 + t * 1.7 + n * 5.0) * vec2(-0.5, 0.85);
   gr += 0.35 * cos(dot(p, vec2(0.95, -0.3)) * 0.11 - t * 2.3 + n * 4.0) * vec2(0.95, -0.3);
   gr += 0.20 * cos(dot(p, vec2(-0.2, -0.98)) * 0.17 + t * 2.9 + n * 3.0) * vec2(-0.2, -0.98);
+  gRing = 0.0;                                                                   // rings spreading from where something
+  for (int i = 0; i < 12; i++) {                                                 // stepped, landed or struck the water
+    vec4 d = uDrops[i]; float age = uTime - d.z;
+    if (d.w <= 0.0 || age <= 0.0 || age > 4.0) continue;
+    vec2 o = p - d.xy; float r = length(o) + 0.001, front = age * 130.0, w = 26.0 + age * 14.0;
+    float env = exp(-(r - front) * (r - front) / (w * w)) * d.w * (1.0 - age / 4.0) / (1.0 + front * 0.006);
+    float ring = cos((r - front) * 0.11) * env;
+    gr += (o / r) * ring * 7.0; gRing += max(ring, 0.0);
+  }
   gRip = gr * 0.16;
   float fn = dnN(p * 0.07 + t * 0.3);                                            // foam: a broken line on the shore,
   float edge = 1.0 - smoothstep(0.0, 0.03 + 0.04 * fn, e);                         // and soft lines lapping in
@@ -97,6 +107,7 @@ vec3 dnWater(vec2 p, float e, float dep, out float wet) {
             * smoothstep(0.3, 0.7, dnN(p * 0.035 - t * 0.15));
   float foam = clamp(edge * 0.9 + lap * 0.55, 0.0, 1.0);
   col = mix(col, vec3(0.88, 0.93, 0.95), foam);
+  col += vec3(0.5, 0.6, 0.6) * gRing * 0.07 * (1.0 - foam);                        // the crest of a ring catches the light
   wet = 1.0 - foam;
   if (uSnow > 0.0) {                                                             // a rim of ice in the cold
     float ice = (1.0 - smoothstep(0.06, 0.15, e + (fn - 0.5) * 0.06)) * uSnow;
@@ -110,7 +121,7 @@ vec4 dnTerrain(vec2 p) {
   float id = dnT(c0);
   if (abs(id - 14.0) < 0.5) return vec4(0.05, 0.04, 0.03, 0.0);
   vec2 f = p - c0 * ${CELL}.0;
-  vec3 col; float wet = 0.0; gRip = vec2(0.0);
+  vec3 col; float wet = 0.0; gRip = vec2(0.0); gRing = 0.0;
   if (dnNat(id)) {                                     // natural ground: shapes follow the smooth field, not the squares
     vec2 q = p + (vec2(dnF(p * 0.013), dnF(p * 0.013 + 31.7)) - 0.5) * 44.0;
     vec4 s = dnS(q);
@@ -217,20 +228,60 @@ export function makePainter(THREE, canvas, onFail) {
   const uSize = { value: new THREE.Vector2(1, 1) }, uMap = { value: mapTex };
   const uField = { value: new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat) };
   const uZen = { value: new THREE.Vector3() }, uHor = { value: new THREE.Vector3() };
+  // water: what stands beside it, drawn upside down into a picture the water then shows; and up to twelve rings
+  const DROPS = 12;
+  const uDrops = { value: Array.from({ length: DROPS }, () => new THREE.Vector4(0, 0, -99, 0)) };
+  const uRes = { value: new THREE.Vector2(1, 1) }, uMirror = { value: 0 }, uGlint = { value: new THREE.Vector3() };
+  let mirror = null, mirrorBad = false, dropAt = 0, hasWater = false, mapIds = [], mapCols = 0, mapRows = 0;
+  const uRefl = { value: null };
+  const mirrorCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000);
+  const FLIP_Z = new THREE.Matrix4().makeScale(1, 1, -1), FLIP_X = new THREE.Matrix4().makeScale(-1, 1, 1);
+  function sizeMirror() {
+    const b = renderer.getDrawingBufferSize(new THREE.Vector2());
+    uRes.value.copy(b);
+    const w = Math.max(2, Math.round(b.x / 2)), h = Math.max(2, Math.round(b.y / 2));
+    if (!mirror) {
+      mirror = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
+      mirror.texture.colorSpace = THREE.SRGBColorSpace; uRefl.value = mirror.texture;
+    } else mirror.setSize(w, h);
+  }
+  const wetAt = (wx, wy) => { const x = Math.floor(wx / CELL), y = Math.floor(wy / CELL), id = (x < 0 || y < 0 || x >= mapCols || y >= mapRows) ? -1 : mapIds[y * mapCols + x]; return id === 7 || id === 11; };
+  // a ring on the water at a map point (y down, as the map counts), if there is water there
+  function splash(wx, wy, strength) {
+    if (!hasWater || !wetAt(wx, wy)) return false;
+    uDrops.value[dropAt].set(wx, wy, performance.now() / 1000, strength || 1); dropAt = (dropAt + 1) % DROPS;
+    draw(); return true;
+  }
   const groundMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 });
   groundMat.onBeforeCompile = (sh) => {
     shared(sh); sh.uniforms.uMap = uMap; sh.uniforms.uSize = uSize; sh.uniforms.uField = uField;
     sh.uniforms.uZen = uZen; sh.uniforms.uHor = uHor;
+    sh.uniforms.uDrops = uDrops; sh.uniforms.uRefl = uRefl; sh.uniforms.uRes = uRes; sh.uniforms.uMirror = uMirror; sh.uniforms.uGlint = uGlint;
     sh.vertexShader = 'varying vec2 vP;\n' + sh.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n  vec4 dnW = modelMatrix * vec4(transformed, 1.0); vP = vec2(dnW.x, -dnW.y);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uZen; uniform vec3 uHor;\n' + NOISE + GROUND)
+      .replace('#include <common>', '#include <common>\nuniform vec3 uZen; uniform vec3 uHor; uniform sampler2D uRefl; uniform vec2 uRes; uniform float uMirror; uniform vec3 uGlint;\n' + NOISE + GROUND)
       .replace('#include <map_fragment>', 'vec4 dnTg = dnTerrain(vP); diffuseColor.rgb = dnTg.rgb; float dnWetness = dnTg.a;')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.1, dnWetness);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(normal + dnWetness * vec3(gRip.x, -gRip.y, 0.0));')
       // wet ground mirrors the sky a little, more where the ripples tilt it
+      // Open water also mirrors what stands beside it (trees, walls, pieces, fire), bent by the ripples, and
+      // sparkles where the sun catches it.
       .replace('#include <opaque_fragment>', `{ float dnTi = clamp((1.0 - normalize(normal).z) * 5.0, 0.0, 1.0);
-        outgoingLight += dnWetness * mix(uZen, uHor, dnTi) * (0.14 + 0.3 * dnTi); }
+        outgoingLight += dnWetness * mix(uZen, uHor, dnTi) * (0.14 + 0.3 * dnTi);
+        float dnOpen = smoothstep(0.6, 0.95, dnWetness);
+        if (dnOpen > 0.0) {
+          float dnSeen = 0.0;
+          if (uMirror > 0.5) {
+            vec2 dnUv = gl_FragCoord.xy / uRes; dnUv.x = 1.0 - dnUv.x;
+            vec4 dnRf = texture2D(uRefl, dnUv + gRip * vec2(-0.05, 0.05));
+            dnSeen = dnRf.a * dnOpen;
+            outgoingLight = mix(outgoingLight, dnRf.rgb / max(dnRf.a, 0.001) * 0.85 + outgoingLight * 0.25, dnSeen * 0.72);
+          }
+          float dnSp = dnN(vP * 0.3 + gRip * 9.0 + uTime * vec2(0.55, 0.35)) * dnN(vP * 0.37 - gRip * 7.0 - uTime * vec2(0.45, 0.6) + 9.0);
+          float dnBand = smoothstep(0.35, 0.7, dnF(vP * 0.004 + vec2(uTime * 0.015, 0.0)));
+          outgoingLight += uGlint * smoothstep(0.58, 0.72, dnSp) * dnOpen * (1.0 - dnSeen) * (0.08 + 0.92 * dnBand) * 0.7;
+        } }
       #include <opaque_fragment>`);
   };
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat);
@@ -586,7 +637,7 @@ export function makePainter(THREE, canvas, onFail) {
     fx.flash.material.opacity = fl * (sweep ? 0.5 : 0.75);
     fx.flash.scale.setScalar((sweep ? 2.2 : Math.min(6, Math.max(1, fx.ev.size || 3)) * (1.5 + 1.2 * lt)) * CELL);
     if (lt > 0 && fl > 0 && !DARK[fx.ev.type]) { fx.light.position.copy(fx.flash.position); fx.light.position.z = 80; fx.light.color.copy(fx.flash.material.color); fx.light.intensity = (sweep ? 700 : 1500) * fl; fx.light.distance = 700; fx.lit = true; }
-    if (lt > 0 && !fx.decal) { fx.decal = true; leaveMark(fx.ev); }
+    if (lt > 0 && !fx.decal) { fx.decal = true; leaveMark(fx.ev); const w = cellPos(fx.ev.to, 0); splash(w.x, -w.y, 1.8); }
     return t < fx.end;
   }
   // A light mark where an effect lands (scorch, frost, acid), fading after a few rounds.
@@ -689,7 +740,7 @@ export function makePainter(THREE, canvas, onFail) {
   }
   function dropToken(id, put) {          // put: the piece lands (a little bounce); otherwise it springs back
     const s = standees[id]; if (!s || !s.drag) return;
-    s.drag = null; s.land = performance.now() / 1000; s.put = !!put; draw();
+    s.drag = null; s.land = performance.now() / 1000; s.put = !!put; splash(s.grp.position.x, -s.grp.position.y, 1.2); draw();
   }
   function tickStandees(now, dt) {
     let busy = false;
@@ -703,10 +754,11 @@ export function makePainter(THREE, canvas, onFail) {
         wantAy = Math.max(-0.5, Math.min(0.5, -s.drag.vx * 0.0016));
         s.drag.vx *= 0.85; s.drag.vy *= 0.85; busy = true;
         g.position.x += (tx - g.position.x) * Math.min(1, dt * 18); g.position.y += (ty - g.position.y) * Math.min(1, dt * 18);
+        if (now - (s.wake || 0) > 0.3 && Math.abs(s.drag.vx) + Math.abs(s.drag.vy) > 40 && splash(g.position.x, -g.position.y, 0.6)) s.wake = now;
       } else if (s.from) {
         const f = Math.min(1, (now - s.hop) / 0.32), e = f * f * (3 - 2 * f);
         g.position.x = s.from[0] + (tx - s.from[0]) * e; g.position.y = s.from[1] + (ty - s.from[1]) * e;
-        z = Math.sin(Math.PI * f) * 26; if (f >= 1) s.from = null; busy = true;
+        z = Math.sin(Math.PI * f) * 26; if (f >= 1) { s.from = null; splash(tx, -ty, 1.2); } busy = true;
       } else { g.position.x = tx; g.position.y = ty; }
       s.wx += (k * (wantAx - s.ax) - damp * s.wx) * dt; s.ax += s.wx * dt;
       s.wy += (k * (wantAy - s.ay) - damp * s.wy) * dt; s.ay += s.wy * dt;
@@ -745,6 +797,8 @@ export function makePainter(THREE, canvas, onFail) {
     uMap.value = tex; uSize.value.set(cols, rows);
     uField.value.dispose(); uField.value = fieldTex(ids, cols, rows);
     W = cols * CELL; H = rows * CELL;
+    mapIds = ids; mapCols = cols; mapRows = rows; hasWater = water;
+    for (const d of uDrops.value) d.set(0, 0, -99, 0);
     ground.scale.set(W, H, 1); ground.position.set(W / 2, -H / 2, 0);
 
     const walls = [], roofs = [], leaves = [], trunks = [], rocks = [], doorsX = [], doorsY = [], posts = [];
@@ -804,6 +858,7 @@ export function makePainter(THREE, canvas, onFail) {
     sun.color.setHex(mood.sun); sun.intensity = mood.si;
     sun.shadow.intensity = mood.shade;
     uZen.value.set(...mood.zen); uHor.value.set(...mood.hor);
+    { const c = new THREE.Color(mood.sun); uGlint.value.set(c.r, c.g, c.b).multiplyScalar(mood.si * 0.42); }
     hemi.color.setHex(mood.sky); hemi.groundColor.setHex(mood.gnd); hemi.intensity = mood.hi;
     renderer.toneMappingExposure = mood.exp;
     sun.target.position.set(W / 2, -H / 2, 0);
@@ -861,6 +916,7 @@ export function makePainter(THREE, canvas, onFail) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2), budget = 2.2e6;
     renderer.setPixelRatio(Math.min(dpr, Math.sqrt(budget / Math.max(1, w * h))));
     renderer.setSize(w, h, false);
+    sizeMirror();
     canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
     draw();
   }
@@ -905,6 +961,23 @@ export function makePainter(THREE, canvas, onFail) {
         }
         a.needsUpdate = true;
       }
+      uMirror.value = 0;
+      if (hasWater && mirror && !mirrorBad) {
+        try {
+          // the same view of the world turned upside down through the ground; flipped left to right as well so
+          // faces keep their winding, and flipped back when the water reads it
+          mirrorCam.projectionMatrix.copy(FLIP_X).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse).multiply(FLIP_Z);
+          mirrorCam.projectionMatrixInverse.copy(mirrorCam.projectionMatrix).invert();
+          ground.visible = false; if (fogPlane) fogPlane.visible = false;
+          for (const d of decals) d.m.visible = false;
+          renderer.setRenderTarget(mirror); renderer.setClearColor(0x000000, 0); renderer.clear();
+          renderer.render(scene, mirrorCam);
+          uMirror.value = 1;
+        } catch (e) { mirrorBad = true; }
+        renderer.setRenderTarget(null); renderer.setClearColor(0x0d0a07, 1);
+        ground.visible = true; if (fogPlane) fogPlane.visible = true;
+        for (const d of decals) d.m.visible = true;
+      }
       renderer.render(scene, cam);
     } catch (e) { fail(e && e.message || String(e)); return; }
     if (busy && !document.hidden) draw();           // effects and moving pieces: every frame
@@ -921,5 +994,5 @@ export function makePainter(THREE, canvas, onFail) {
   }
   // a first draw now finds shader problems at once
   try { renderer.compile(scene, cam); } catch (e) { fail(e && e.message || String(e)); }
-  return { setMap, setView, resize, setHeroes, dispose, renderer, cam, setTokens, hitToken, dragToken, dropToken, play: onEvent, standH: STAND_H * LEAN };
+  return { setMap, setView, resize, setHeroes, dispose, renderer, cam, setTokens, hitToken, dragToken, dropToken, splash, play: onEvent, standH: STAND_H * LEAN };
 }
