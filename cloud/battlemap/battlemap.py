@@ -623,7 +623,7 @@ class Battlemap:
             m = self.s["map"]
             ct = self.token(cur) if cur else None
             plan = self.plan_text(ct) if ct and ct.get("kind") in ("pc", "ally") else []
-            return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks, "style": self.style(), "plan": plan,
+            return {"active": bool(self.s["active"] and m), "map": m, "tokens": toks, "style": self.style(), "fx": self.fx(), "plan": plan,
                     "turn": cur, "round": rnd, "rev": self.s["rev"], "now": time.time(),
                     "fx": self.s.get("fx", [])[-12:], "order": self._order(),
                     "log": self.s["log"][-6:]}
@@ -658,6 +658,10 @@ class Battlemap:
         """How screens draw the map, a per-game setting: "classic" (flat) or "painted" (textures and light)."""
         v = self._game().get("map_style")
         return v if v in ("classic", "painted") else "classic"
+
+    def fx(self) -> str:
+        """Spell effects on the painted map, a per-game setting: "simple" (the map's own) or "engine" (ultra-elements)."""
+        return "engine" if self._game().get("map_fx") == "engine" else "simple"
 
     def vision_on(self) -> bool:
         """Line of sight, a per-game setting: players only see what their party can see."""
@@ -1301,9 +1305,9 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         if name in ("kit.json", "kit.bin"):                # the prop models, baked by kit/bake.py
             return send_from_directory(three_dir, name, max_age=3600,
                                        mimetype="application/json" if name.endswith(".json") else "application/octet-stream")
-        if name not in ("three.module.js", "three.core.js", "painted.js"):
+        if name not in ("three.module.js", "three.core.js", "painted.js", "spellfx.js"):
             return "Not found", 404
-        return send_from_directory(three_dir, name, mimetype="text/javascript", max_age=0 if name == "painted.js" else 86400)
+        return send_from_directory(three_dir, name, mimetype="text/javascript", max_age=0 if name in ("painted.js", "spellfx.js") else 86400)
 
     @app.route("/map/time")
     def bm_time():

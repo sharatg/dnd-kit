@@ -42,6 +42,7 @@ DEFAULTS = {
     "tone": "adventurous",          # cozy | adventurous | spooky | silly
     "rating": "kids",               # kids (G) | pg | pg13 | r
     "map_style": "classic",         # battle map look: classic (flat) | painted (textures and light, on trial)
+    "map_fx": "simple",             # spell effects on the painted map: simple (the map's own) | engine (ultra-elements, on trial)
     "map_vision": "off",            # line of sight: off (players see every token) | party (only what the heroes can see)
     "difficulty": "standard",       # easy | standard | hard
     "permissiveness": "generous",   # strict | balanced | generous
@@ -80,7 +81,7 @@ DEFAULTS = {
 }
 EDITABLE = ("name", "campaign", "campaign_mode", "new_name", "new_idea", "players", "tone", "rating", "difficulty", "permissiveness",
             "dice", "voice", "voice_engine", "voice_openai", "voice_eleven", "eleven_model", "hear_engine", "turn_seconds", "narrate_tv", "sfx", "heroes",
-            "image_model", "portraits", "image_style", "auto_host", "dm_effort", "scene_pics", "image_quality", "spend_cap", "claude_cap", "dm_memory", "libraries", "map_style", "map_vision")
+            "image_model", "portraits", "image_style", "auto_host", "dm_effort", "scene_pics", "image_quality", "spend_cap", "claude_cap", "dm_memory", "libraries", "map_style", "map_vision", "map_fx")
 CHOICES = {
     "tone": {"cozy", "adventurous", "spooky", "silly"},
     "rating": {"kids", "pg", "pg13", "r"},
@@ -93,6 +94,7 @@ CHOICES = {
     "image_quality": {"low", "medium", "high"},
     "map_style": {"classic", "painted"},
     "map_vision": {"off", "party"},
+    "map_fx": {"simple", "engine"},
     "dm_memory": {"fresh", "continue"},
     "voice_engine": {"local", "openai", "elevenlabs"},
     "hear_engine": {"device", "openai"},
@@ -791,6 +793,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 out["eleven_model"] = game["eleven_model"]
                 out["map_style"] = game.get("map_style") or "classic"
                 out["map_vision"] = game.get("map_vision") or "off"
+                out["map_fx"] = game.get("map_fx") or "simple"
                 ek = el.api_key() if el else ""
                 out["eleven_key"] = ("set, ends in " + ek[-4:]) if ek else ""
                 out["voices_local"] = sorted(tts._LOCAL_VOICES) if tts is not None and hasattr(tts, "_LOCAL_VOICES") else voices()

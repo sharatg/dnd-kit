@@ -325,18 +325,19 @@ export function makePainter(THREE, canvas, onFail) {
   // threshold (fire, spells, glints, lit windows) is blurred and laid back over it as glow; then the mood's colour,
   // darker corners and a little grain, and only then is it squeezed into what a screen can show.
   let post = null, postBad = false;
+  let engine = null, engineState = '', engineWant = false, frameDt = 0.016, bodies = [];      // the spell engine (see setFx)
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), postTri = new THREE.BufferGeometry();
   postTri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
   const POST_VS = 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
   const fxPass = (fs, uniforms) => new THREE.ShaderMaterial({ uniforms, vertexShader: POST_VS, fragmentShader: fs, depthTest: false, depthWrite: false, toneMapped: true });
   const pU = { tex: { value: null }, b1: { value: null }, b2: { value: null }, px: { value: new THREE.Vector2() }, dir: { value: new THREE.Vector2() },
-    thr: { value: 1 }, amt: { value: 0.6 }, lo: { value: new THREE.Vector3(1, 1, 1) }, hi: { value: new THREE.Vector3(1, 1, 1) }, sat: { value: 1 }, con: { value: 1 }, vig: { value: 0.2 }, uTime: time };
-  const brightMat = fxPass('uniform sampler2D tex; uniform vec2 px; uniform float thr; varying vec2 vUv; void main() { vec3 c = (texture2D(tex, vUv + px * vec2(-1.0, -1.0)).rgb + texture2D(tex, vUv + px * vec2(1.0, -1.0)).rgb + texture2D(tex, vUv + px * vec2(-1.0, 1.0)).rgb + texture2D(tex, vUv + px * vec2(1.0, 1.0)).rgb) * 0.25; c = min(c, vec3(5.0)); float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(thr, thr + 0.9, l), 1.0); }', pU);
+    thr: { value: 1 }, amt: { value: 0.6 }, lo: { value: new THREE.Vector3(1, 1, 1) }, hi: { value: new THREE.Vector3(1, 1, 1) }, sat: { value: 1 }, con: { value: 1 }, vig: { value: 0.2 }, uTime: time, gain: { value: 1 }, flash: { value: 0 } };
+  const brightMat = fxPass('uniform sampler2D tex; uniform vec2 px; uniform float thr; uniform float gain; varying vec2 vUv; void main() { vec3 c = (texture2D(tex, vUv + px * vec2(-1.0, -1.0)).rgb + texture2D(tex, vUv + px * vec2(1.0, -1.0)).rgb + texture2D(tex, vUv + px * vec2(-1.0, 1.0)).rgb + texture2D(tex, vUv + px * vec2(1.0, 1.0)).rgb) * 0.25 * gain; c = min(c, vec3(5.0)); float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(thr, thr + 0.9, l), 1.0); }', pU);
   const blurMat = fxPass('uniform sampler2D tex; uniform vec2 dir; varying vec2 vUv; void main() { vec3 c = texture2D(tex, vUv).rgb * 0.227; c += (texture2D(tex, vUv + dir * 1.385).rgb + texture2D(tex, vUv - dir * 1.385).rgb) * 0.316; c += (texture2D(tex, vUv + dir * 3.231).rgb + texture2D(tex, vUv - dir * 3.231).rgb) * 0.0703; gl_FragColor = vec4(c, 1.0); }', pU);
   const copyMat = fxPass('uniform sampler2D tex; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(tex, vUv).rgb, 1.0); }', pU);
-  const finalMat = fxPass(`uniform sampler2D tex; uniform sampler2D b1; uniform sampler2D b2; uniform float amt; uniform vec3 lo; uniform vec3 hi; uniform float sat; uniform float con; uniform float vig; uniform float uTime; varying vec2 vUv;
+  const finalMat = fxPass(`uniform sampler2D tex; uniform sampler2D b1; uniform sampler2D b2; uniform float amt; uniform vec3 lo; uniform vec3 hi; uniform float sat; uniform float con; uniform float vig; uniform float uTime; uniform float gain; uniform float flash; varying vec2 vUv;
     void main() {
-      vec3 c = texture2D(tex, vUv).rgb + (texture2D(b1, vUv).rgb * 0.6 + texture2D(b2, vUv).rgb * 0.9) * amt;
+      vec3 c = texture2D(tex, vUv).rgb * gain * (1.0 + flash) + (texture2D(b1, vUv).rgb * 0.6 + texture2D(b2, vUv).rgb * 0.9) * amt;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c *= mix(lo, hi, smoothstep(0.02, 0.6, l));                               // cool shadows, warm lights (or the mood's own pair)
       c = mix(vec3(l), c, sat);
@@ -358,15 +359,22 @@ export function makePainter(THREE, canvas, onFail) {
       const b = renderer.getDrawingBufferSize(new THREE.Vector2()), w = Math.max(4, b.x), h = Math.max(4, b.y);
       const half = (ww, hh) => new THREE.WebGLRenderTarget(Math.max(2, Math.round(ww)), Math.max(2, Math.round(hh)), { type: THREE.HalfFloatType, depthBuffer: false });
       if (post) { post.scene.dispose(); post.a1.dispose(); post.b1.dispose(); post.a2.dispose(); post.b2.dispose(); }
-      post = { scene: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4, depthBuffer: true }), a1: half(w / 4, h / 4), b1: half(w / 4, h / 4), a2: half(w / 8, h / 8), b2: half(w / 8, h / 8), w, h };
+      const keep = engineWant ? { depthTexture: new THREE.DepthTexture(w, h, THREE.FloatType) } : {};       // the spell engine reads the map's depth
+      post = { scene: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4, depthBuffer: true, ...keep }), a1: half(w / 4, h / 4), b1: half(w / 4, h / 4), a2: half(w / 8, h / 8), b2: half(w / 8, h / 8), w, h };
     } catch (e) { postBad = true; post = null; }
+    engineSync();
   }
   const pass = (mat, src, dst) => { postQuad.material = mat; pU.tex.value = src; renderer.setRenderTarget(dst); renderer.render(postScene, postCam); };
   function present() {                    // draw the scene through the finishing pass (or straight, where that can't be done)
     if (!post || postBad) { renderer.setRenderTarget(null); renderer.render(scene, cam); return; }
     try {
       renderer.setRenderTarget(post.scene); renderer.clear(); renderer.render(scene, cam);
-      pU.px.value.set(1 / post.w, 1 / post.h); pass(brightMat, post.scene.texture, post.a1);
+      let pic = post.scene.texture; pU.gain.value = 1; pU.flash.value = 0;
+      if (engine && post.scene.depthTexture) {          // spells drawn into the picture by the engine, while any are in the air
+        try { const out = engine.frame(frameDt, pic, post.scene.depthTexture); if (out) { pic = out; pU.gain.value = engine.gain; pU.flash.value = engine.flash * 0.5; } }
+        catch (e) { engineOff(e); }
+      }
+      pU.px.value.set(1 / post.w, 1 / post.h); pass(brightMat, pic, post.a1);
       pU.dir.value.set(4 / post.w, 0); pass(blurMat, post.a1.texture, post.b1);
       pU.dir.value.set(0, 4 / post.h); pass(blurMat, post.b1.texture, post.a1);
       pass(copyMat, post.a1.texture, post.a2);
@@ -374,7 +382,7 @@ export function makePainter(THREE, canvas, onFail) {
       pU.dir.value.set(0, 8 / post.h); pass(blurMat, post.b2.texture, post.a2);
       pU.dir.value.set(8 / post.w, 0); pass(blurMat, post.a2.texture, post.b2);
       pU.dir.value.set(0, 8 / post.h); pass(blurMat, post.b2.texture, post.a2);
-      pU.b1.value = post.a1.texture; pU.b2.value = post.a2.texture; pass(finalMat, post.scene.texture, null);
+      pU.b1.value = post.a1.texture; pU.b2.value = post.a2.texture; pass(finalMat, pic, null);
     } catch (e) { postBad = true; renderer.setRenderTarget(null); renderer.render(scene, cam); }
   }
   // the air: motes drifting in daylight, fireflies after dusk. Points that move by themselves in the shader.
@@ -975,9 +983,69 @@ export function makePainter(THREE, canvas, onFail) {
     scene.add(m); decals.push({ m, born: performance.now() / 1000, base: m.material.opacity });
     while (decals.length > 14) { const o = decals.shift(); scene.remove(o.m); o.m.geometry.dispose(); o.m.material.dispose(); }
   }
+  // ── the spell engine: ultra-elements (Ian Cadle, MIT), hosted by ue/host.js and built into spellfx.js ──
+  // Off unless the game asks for it (setFx). Its spells are drawn into the map's picture between the scene and the
+  // finishing pass; a spell it has no match for, or any failure, falls back to the effects above.
+  const UE = {            // damage type -> shape -> [spell, form]; '*' is any other shape
+    fire: { '*': ['fire', 'Fireball'] },
+    cold: { '*': ['ice', 'Glacial Spike'], burst: ['absolute-zero', ''], aura: ['blizzard', ''] },
+    lightning: { '*': ['lightning', 'Thunderstrike'], line: ['lightning', 'Chain Arc'], beam: ['lightning', 'Chain Arc'] },
+    radiant: { '*': ['light', 'Radiant Lance'], burst: ['light', 'Judgment'] },
+    acid: { '*': ['acid', 'Toxic Bloom'], burst: ['acid', 'Corrosion Cloud'], aura: ['acid', 'Corrosion Cloud'] },
+    poison: { '*': ['acid', 'Corrosion Cloud'] },
+    force: { '*': ['arcane', 'Arcane Barrage'] }, arcane: { '*': ['arcane', 'Arcane Barrage'] }, psychic: { '*': ['arcane', 'Arcane Barrage'] },
+    necrotic: { '*': ['black-flame', ''] },
+    thunder: { '*': ['wind', 'Wind Slash'] },
+  };
+  function engineOff(e) { try { engine && engine.dispose(); } catch (_) {} engine = null; engineState = 'failed'; try { console.warn('spell engine off:', e && e.message || e); } catch (_) {} }
+  function engineSync() {
+    if (!engine || !post) return;
+    try {
+      engine.resize(post.w, post.h);
+      engine.setView(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), eye);
+    } catch (e) { engineOff(e); }
+  }
+  function engineLook() {
+    if (!engine) return;
+    try {
+      const sc = new THREE.Color(mood.sun).multiplyScalar(mood.si / Math.PI), am = new THREE.Color(mood.sky).multiplyScalar(mood.hi * 0.5 / Math.PI);
+      engine.setLook({ zen: new THREE.Color(...mood.zen), hor: new THREE.Color(...mood.hor), ground: new THREE.Color(mood.gnd).multiplyScalar(0.3),
+        sun: new THREE.Vector3(mood.dir[0], mood.dir[1], mood.dir[2]).normalize(), sunColor: sc, ambient: am, gain: UE_GAIN });
+      if (!engine.active()) engine.setCentre(W / 2, -H / 2);
+      engine.setBodies(bodies);
+    } catch (e) { engineOff(e); }
+  }
+  const UE_GAIN = 1;      // the engine's brightness against the map's
+  function setFx(mode) {
+    engineWant = mode === 'engine';
+    if (!engineWant || engineState) return;
+    engineState = 'loading';
+    let url; try { url = new URL('spellfx.js', import.meta.url).href; } catch (_) { engineState = 'failed'; return; }
+    import(url).then((mod) => {
+      if (dead || postBad) { engineState = 'failed'; return; }
+      sizePost();                         // from now on the scene's picture keeps its depth
+      engine = mod.createSpellEngine(renderer, { centre: { x: W / 2, y: -H / 2 } });
+      engineState = 'on'; engineSync(); engineLook(); draw();
+    }).catch(engineOff);
+  }
+  function castEngine(ev, startsIn) {
+    const m = UE[ev.type], pick = m && (m[ev.shape === 'projectile' && ev.then === 'burst' ? 'projectile' : ev.shape] || m['*']);
+    if (!pick || !engine) return false;
+    const low = ev.shape === 'burst' || ev.shape === 'aura';
+    const a = cellPos(ev.from, 80), b = cellPos(ev.to, low ? 0 : 60);
+    if (a.distanceTo(b) < 20) a.z += 260;                    // cast on one's own square: it comes down from above
+    const fallback = () => { effect(ev, performance.now() / 1000); draw(); };
+    setTimeout(() => {
+      if (!engine) return fallback();
+      engine.cast(pick[0], pick[1], a, b).then((c) => { if (!c) fallback(); else draw(); }, fallback);
+      draw();
+    }, Math.max(0, startsIn || 0) * 1000);
+    setTimeout(() => { if (dead) return; leaveMark(ev); const w = cellPos(ev.to, 0); splash(w.x, -w.y, 1.8); draw(); }, (Math.max(0, startsIn || 0) + 1.4) * 1000);
+    return true;
+  }
   function play(ev, startsIn) {          // startsIn: seconds from now (screens share the moment through the table's clock)
     if (!ev || ev.k !== 'spell') return;
-    effect(ev, performance.now() / 1000 + Math.max(0, startsIn || 0));
+    if (!(engine && castEngine(ev, startsIn))) effect(ev, performance.now() / 1000 + Math.max(0, startsIn || 0));
     draw();
   }
 
@@ -1074,6 +1142,8 @@ export function makePainter(THREE, canvas, onFail) {
   const ringGeos = [new THREE.RingGeometry(31, 38, 48), new THREE.RingGeometry(40, 45, 48)];
   const ringMesh = (i) => { const m = new THREE.Mesh(ringGeos[i], new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false })); m.position.z = 1.5 + i * 0.2; m.visible = false; m.layers.set(1); m.renderOrder = 2; return m; };
   function setTokens(list) {
+    bodies = (list || []).filter(t => !t.down).map(t => ({ x: t.x * CELL + 50, y: -(t.y * CELL + 50), z: hz(t.x, t.y), r: 26, h: 110 }));
+    if (engine) try { engine.setBodies(bodies); } catch (_) {}
     const seen = {};
     (list || []).forEach(t => {
       seen[t.id] = 1;
@@ -1330,6 +1400,7 @@ export function makePainter(THREE, canvas, onFail) {
     const look = LOOK[m.mood] || LOOK.day;
     pU.thr.value = look.thr; pU.amt.value = look.bloom; pU.lo.value.set(...look.lo); pU.hi.value.set(...look.hi); pU.sat.value = look.sat; pU.con.value = look.con; pU.vig.value = look.vig;
     uCloud.value = look.cloud;
+    engineLook();
     sun.target.position.set(W / 2, -H / 2, 0);
     sun.position.set(W / 2 + d.x * 2500, -H / 2 + d.y * 2500, d.z * 2500);
     const half = Math.max(W, H) * 0.8 + 200, sc = sun.shadow.camera;
@@ -1395,6 +1466,7 @@ export function makePainter(THREE, canvas, onFail) {
     const shear = new THREE.Matrix4().set(1, 0, 0, 0, 0, cp, rise, rise * CAMZ + (1 - cp) * cy, 0, 0, 1, 0, 0, 0, 0, 1);
     cam.projectionMatrix.multiply(shear);
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+    engineSync();
     draw();
   }
   function resize(w, h) {
@@ -1412,7 +1484,7 @@ export function makePainter(THREE, canvas, onFail) {
     if (dead) return;
     let busy = false;
     try {
-      const t = performance.now() / 1000, dt = Math.min(0.05, t - lastT); lastT = t;
+      const t = performance.now() / 1000, dt = Math.min(0.05, t - lastT); lastT = t; frameDt = dt;
       time.value = t;
       for (const f of fires) tickFire(f, t, dt);
       for (let i = effects.length - 1; i >= 0; i--) {
@@ -1437,6 +1509,17 @@ export function makePainter(THREE, canvas, onFail) {
       }
       for (; li < pool.length - 3; li++) pool[li].intensity = 0;
       if (!effects.length) for (; li < pool.length; li++) pool[li].intensity = 0;
+      if (engine && engine.active()) {                // the engine's brightest spell lights fall on the map through the same three lamps
+        busy = true;
+        const tl = engine.topLights(3);
+        for (let i = 0; i < 3; i++) {
+          const l = pool[pool.length - 1 - i], e = tl[i];
+          if (!e) { if (!effects.length) l.intensity = 0; continue; }
+          l.position.set(e.x, e.y, Math.max(30, e.z)); l.color.setRGB(e.r, e.g, e.b);
+          l.intensity = Math.min(5000, e.intensity * engine.gain * 4444); l.distance = Math.max(300, e.range);
+        }
+        for (const sp of engine.splashes.splice(0)) splash(sp.x, -sp.y, 1.2);
+      }
       if (flakes) {
         const a = flakes.geometry.attributes.position;
         for (let i = 0; i < a.count; i++) {
@@ -1475,9 +1558,11 @@ export function makePainter(THREE, canvas, onFail) {
     dead = true; clearThings();
     effects.forEach(fx => fx.done()); effects.length = 0;
     for (const id in standees) scene.remove(standees[id].grp);
+    try { engine && engine.dispose(); } catch (_) {}
+    engine = null;
     try { renderer.dispose(); } catch (_) {}
   }
   // a first draw now finds shader problems at once
   try { renderer.compile(scene, cam); } catch (e) { fail(e && e.message || String(e)); }
-  return { setMap, setView, resize, setHeroes, dispose, renderer, cam, setTokens, hitToken, dragToken, dropToken, splash, liftAt: (x, y) => hz(x, y) * rise, play: onEvent, standH: STAND_H * LEAN };
+  return { setMap, setView, resize, setHeroes, setFx, fxState: () => engineState, _engine: () => engine, dispose, renderer, cam, setTokens, hitToken, dragToken, dropToken, splash, liftAt: (x, y) => hz(x, y) * rise, play: onEvent, standH: STAND_H * LEAN };
 }

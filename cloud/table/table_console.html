@@ -210,6 +210,10 @@
         <button type="button" data-v="classic">Classic<small>flat colours, works everywhere</small></button>
         <button type="button" data-v="painted">Painted (trial)<small>textures, water and light</small></button></div>
         <span class="hint">Only changes how the map is drawn. Moving, measuring and the rules stay the same. A screen that can't draw Painted shows Classic.</span></div>
+      <div class="f"><span class="lbl">Spell effects on the painted map</span><div class="seg" data-key="map_fx">
+        <button type="button" data-v="simple">Simple<small>light, works everywhere</small></button>
+        <button type="button" data-v="engine">Full engine (trial)<small>simulated fire, smoke, lightning; needs a strong screen</small></button></div>
+        <span class="hint">Only with the Painted look. A screen that can't run the engine, and any spell it has no effect for, shows the simple effects.</span></div>
       <div class="f"><span class="lbl">Line of sight on the battle map</span><div class="seg" data-key="map_vision">
         <button type="button" data-v="off">Off<small>everyone sees every token</small></button>
         <button type="button" data-v="party">Party sight (trial)<small>foes behind walls stay hidden</small></button></div>
@@ -525,7 +529,7 @@
   function fill(g) {
     G = g; paintSpend();
     form = { name: g.name, campaign: g.campaign, campaign_mode: g.campaign_mode || 'continue', new_name: g.new_name, new_idea: g.new_idea, tone: g.tone, rating: g.rating, difficulty: g.difficulty, permissiveness: g.permissiveness,
-      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', dm_memory: g.dm_memory || 'fresh', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', voice_eleven: g.voice_eleven || '', eleven_model: g.eleven_model || 'eleven_flash_v2_5', hear_engine: g.hear_engine || 'device', libraries: g.libraries || [], map_style: g.map_style || 'classic', map_vision: g.map_vision || 'off' };
+      dice: g.dice, voice: g.voice_local || '', narrate_tv: g.narrate_tv, sfx: g.sfx, heroes: g.heroes || [], image_model: g.image_model, portraits: g.portraits, auto_host: g.auto_host !== false, dm_effort: g.dm_effort || 'low', scene_pics: g.scene_pics || 'key', image_quality: g.image_quality || 'medium', dm_memory: g.dm_memory || 'fresh', voice_engine: g.voice_engine || 'local', voice_openai: g.voice_openai || '', voice_eleven: g.voice_eleven || '', eleven_model: g.eleven_model || 'eleven_flash_v2_5', hear_engine: g.hear_engine || 'device', libraries: g.libraries || [], map_style: g.map_style || 'classic', map_vision: g.map_vision || 'off' , map_fx: g.map_fx || 'simple'};
     showModule(g.module); paintLibs();
     $('f-name').value = g.name || ''; $('f-newname').value = g.new_name || ''; $('f-idea').value = g.new_idea || '';
     if (!(g.campaigns || []).length) form.campaign_mode = 'new';
