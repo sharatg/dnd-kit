@@ -173,7 +173,7 @@
   var COND = { poisoned: '#5fd35f', frightened: '#b06cff', charmed: '#ff7ad9', prone: '#c49a6c', stunned: '#ffe14d', paralyzed: '#ffe14d',
     restrained: '#ff9b3d', grappled: '#ff9b3d', blinded: '#9aa0a6', deafened: '#9aa0a6', invisible: '#9fe3ff', incapacitated: '#ffe14d',
     unconscious: '#888', petrified: '#bbb', exhaustion: '#d9a066', concentrating: '#7fb0ff' };
-  function standees() { return !!(painter && paintState === 'on' && painter.setTokens && S && S.standees); }
+  function standees() { return !!(painter && paintState === 'on' && painter.setTokens); }
 
   function el(tag, attrs, parent) {
     var e = document.createElementNS(NS, tag);
@@ -576,6 +576,10 @@
     var cur = S.turn && S.tokens.find(function (t) { return lc(t.name) === lc(S.turn); });
     if (cur) el('ellipse', { cx: cur.x * C + 50, cy: cur.y * C + 56, rx: 78, ry: 62, fill: 'url(#spot)', class: 'glow' }, layerUnder);   // turn spotlight
     drawArea();
+    if (standees()) painter.setTokens(S.tokens.map(function (t) {
+      var art = portraits[lc(t.name)] ? t.name : (portraits[lc(baseName(t.name))] ? baseName(t.name) : '');
+      return { id: t.id, name: t.name, kind: t.kind, x: t.x, y: t.y, down: t.down, label: t.label, art: art ? '/portrait/' + encodeURIComponent(slug(art)) : '' };
+    }));
     S.tokens.forEach(function (t) { if (!(drag && drag.t.id === t.id)) layerTok.appendChild(tokenNode(t)); });
     if (drag) layerTok.appendChild(drag.node);                      // the lifted token on top
   }
@@ -729,6 +733,7 @@
   }
   function startDrag(t, p) {
     var node = tokenNode(t); node.classList.add('lifted'); node.setAttribute('filter', 'url(#lift)');
+    if (standees()) node.setAttribute('opacity', '0');     // the 3D piece is what moves; this is only the hit area
     drag = { t: t, node: node, cell: [t.x, t.y], p: p };
     spring.last = p; spring.a = spring.v = spring.want = 0;
     if (!spring.raf) spring.raf = requestAnimationFrame(springTick);
@@ -742,6 +747,7 @@
     drag.p = p;
     var w = toWorld(p[0], p[1]);
     springPose();
+    if (standees()) painter.dragToken(drag.t.id, w[0], w[1]);
     var c = [Math.floor(w[0] / C), Math.floor(w[1] / C)];
     drag.cell = c;
     while (layerPath.firstChild) layerPath.removeChild(layerPath.firstChild);
@@ -783,6 +789,7 @@
   }
   function endDrag(cancel) {
     var d = drag; drag = null; svg.classList.remove('dragging');
+    if (d && standees()) painter.dropToken(d.t.id, !cancel);
     if (d && !cancel && navigator.vibrate) try { navigator.vibrate(12); } catch (_) {}
     if (layerPath) while (layerPath.firstChild) layerPath.removeChild(layerPath.firstChild);
     ruler = null;

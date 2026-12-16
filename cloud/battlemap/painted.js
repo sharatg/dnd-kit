@@ -509,9 +509,13 @@ export function makePainter(THREE, canvas, onFail) {
     let end = 0, landAt = 0;
     const travel = Math.max(0.25, a.distanceTo(b) / 1400);
     function burstAt(c, t, r) {
-      for (let i = 0; i < 160; i++) {
+      for (let i = 0; i < 340; i++) {
         const d = new THREE.Vector3(R(), R(), Math.random() * 0.8).normalize().multiplyScalar(r * (0.6 + 0.6 * Math.random()) / 0.7);
-        add(t + Math.random() * 0.08, 0.5 + 0.4 * Math.random(), c.clone(), d, 14 + 22 * Math.random(), (i % 3));
+        add(t + Math.random() * 0.08, 0.5 + 0.4 * Math.random(), c.clone(), d, 16 + 30 * Math.random(), (i % 3));
+      }
+      for (let i = 0; i < 26; i++) {                         // the fireball itself: big soft blooms that swell and fade
+        const ang = Math.random() * 6.283, rr = r * 0.75 * Math.sqrt(Math.random());
+        add(t + Math.random() * 0.1, 0.45 + 0.35 * Math.random(), c.clone().add(new THREE.Vector3(Math.cos(ang) * rr, Math.sin(ang) * rr, 0)), new THREE.Vector3(R() * 30, R() * 30, 50), r * (0.35 + 0.3 * Math.random()), i % 2);
       }
       for (let i = 0; i < 30; i++) add(t + 0.15 + Math.random() * 0.3, 1.2 + Math.random(), c.clone().add(new THREE.Vector3(R() * r, R() * r, 0)), new THREE.Vector3(R() * 20, R() * 20, 40 + 40 * Math.random()), 18 + 14 * Math.random(), 2);
       end = Math.max(end, t + 1.6);
@@ -522,6 +526,7 @@ export function makePainter(THREE, canvas, onFail) {
       for (let i = 0; i < 70; i++) {                       // the bright head and its trail
         const f = i / 70, t = f * travel;
         add(t, 0.35, a.clone().addScaledVector(dir, f), new THREE.Vector3(R() * 30, R() * 30, R() * 30), 22 - 8 * Math.random(), i % 3);
+        if (i % 3 === 0) add(t, 0.12, a.clone().addScaledVector(dir, f), dir.clone().multiplyScalar(1 / travel), 70, 0);      // the glowing head
       }
       landAt = travel; end = travel + 0.4;
       if (ev.then === 'burst') burstAt(b, travel, size);
@@ -567,7 +572,7 @@ export function makePainter(THREE, canvas, onFail) {
   }
   function tickEffect(fx, now) {
     const t = now - fx.t0, g = fx.pts.geometry, pos = g.attributes.position, col = g.attributes.aCol, sz = g.attributes.aSize, al = g.attributes.aA;
-    const dpr = renderer.getPixelRatio();
+    const dpr = 2.3 * renderer.domElement.height / Math.max(1, cam.top - cam.bottom);    // sizes are in map units, so effects scale with zoom
     fx.P.forEach((q, i) => {
       const k = (t - q.t) / q.life;
       if (k < 0 || k > 1) { al.setX(i, 0); return; }
@@ -577,8 +582,10 @@ export function makePainter(THREE, canvas, onFail) {
     });
     pos.needsUpdate = col.needsUpdate = sz.needsUpdate = al.needsUpdate = true;
     const lt = t - fx.landAt, fl = lt > 0 ? Math.max(0, 1 - lt / 0.6) : 0;
-    fx.flash.material.opacity = fl * 0.9; fx.flash.scale.setScalar(Math.max(1, fx.ev.size || 3) * CELL * (0.8 + lt));
-    if (lt > 0 && fl > 0 && !DARK[fx.ev.type]) { fx.light.position.copy(fx.flash.position); fx.light.position.z = 80; fx.light.color.copy(fx.flash.material.color); fx.light.intensity = 2200 * fl; fx.light.distance = 700; fx.lit = true; }
+    const sweep = fx.ev.shape === 'cone' || fx.ev.shape === 'line' || fx.ev.shape === 'aura';      // these have no single blast: a small flare at the caster
+    fx.flash.material.opacity = fl * (sweep ? 0.5 : 0.75);
+    fx.flash.scale.setScalar((sweep ? 2.2 : Math.min(6, Math.max(1, fx.ev.size || 3)) * (1.5 + 1.2 * lt)) * CELL);
+    if (lt > 0 && fl > 0 && !DARK[fx.ev.type]) { fx.light.position.copy(fx.flash.position); fx.light.position.z = 80; fx.light.color.copy(fx.flash.material.color); fx.light.intensity = (sweep ? 700 : 1500) * fl; fx.light.distance = 700; fx.lit = true; }
     if (lt > 0 && !fx.decal) { fx.decal = true; leaveMark(fx.ev); }
     return t < fx.end;
   }
@@ -608,23 +615,23 @@ export function makePainter(THREE, canvas, onFail) {
   // The map's squares and the SVG stay the truth (taps, rings, HP bars); this only draws the pieces, and
   // moves them with springs: a hop when they move, a lean and lag while dragged, a shake and flash when hit.
   const SIDE_COL = { pc: 0x2fa84f, ally: 0x3a7bd5, enemy: 0xc43a2f };
-  const STAND_W = 66, STAND_H = 118;
+  const STAND_W = 64, STAND_H = 176;     // tall, because the map is seen from well above and height is foreshortened
   const picCache = {};
   function picFor(name, label, url, col) {
     const key = (url || '') + '|' + name + '|' + col;
     if (picCache[key]) return picCache[key];
-    const c = document.createElement('canvas'); c.width = 128; c.height = 228;
+    const c = document.createElement('canvas'); c.width = 128; c.height = 352;
     const g = c.getContext('2d');
-    g.fillStyle = '#' + new THREE.Color(col).multiplyScalar(0.55).getHexString(); g.fillRect(0, 0, 128, 228);
-    g.fillStyle = '#fff'; g.font = 'bold 54px Arial'; g.textAlign = 'center'; g.fillText(label || '?', 64, 134);
+    g.fillStyle = '#' + new THREE.Color(col).multiplyScalar(0.55).getHexString(); g.fillRect(0, 0, 128, 352);
+    g.fillStyle = '#fff'; g.font = 'bold ' + ((label || '?').length > 2 ? 52 : 72) + 'px Arial'; g.textAlign = 'center'; g.fillText(label || '?', 64, 130);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    const front = tex.clone(); front.repeat.set(1, -1); front.offset.set(0, 1); front.needsUpdate = true;   // the face toward the camera is built upside down
+    const front = tex;
     const both = { back: tex, front };
     if (url) {
       const img = new Image();
       img.onload = () => {
-        const s = Math.max(128 / img.width, 228 / img.height), w = img.width * s, h = img.height * s;     // cover, like a sticker
-        g.drawImage(img, (128 - w) / 2, (228 - h) / 2, w, h); tex.needsUpdate = true; front.needsUpdate = true; draw();
+        const s = Math.max(128 / img.width, 352 / img.height), w = img.width * s, h = img.height * s;     // cover, like a sticker
+        g.drawImage(img, (128 - w) / 2, (352 - h) / 2, w, h); tex.needsUpdate = true; front.needsUpdate = true; draw();
       };
       img.src = url;
     }
@@ -632,9 +639,9 @@ export function makePainter(THREE, canvas, onFail) {
     return both;
   }
   const standees = {};       // id -> {grp, card, base, x, y, hop, shake, tiltX, tiltY, vx, vy, lift, mats}
-  const baseGeo = cyl(32, 34, 7, 24), cardGeo = new THREE.BoxGeometry(STAND_W, 5, STAND_H);
+  const baseGeo = cyl(27, 30, 6, 24), cardGeo = new THREE.BoxGeometry(STAND_W, 5, STAND_H);
   cardGeo.translate(0, 0, STAND_H / 2 + 5);
-  const bevelGeo = cyl(29, 31, 3, 24);
+  const bevelGeo = cyl(24, 26, 3, 24);
   function setTokens(list) {
     const seen = {};
     (list || []).forEach(t => {
@@ -644,10 +651,11 @@ export function makePainter(THREE, canvas, onFail) {
       const wx = t.x * CELL + 50, wy = -(t.y * CELL + 50);
       if (!s) {
         const grp = new THREE.Group(), edge = new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.1 });
-        const face = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.05 }), faceF = face.clone();
+        // the portrait glows a little by itself, so it reads at night and in shadow, like a printed sticker would not
+        const face = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.05, emissive: 0xffffff, emissiveIntensity: 0.5 }), faceF = face.clone();
         const card = new THREE.Mesh(cardGeo, [edge, edge, face, faceF, edge, edge]);   // +x -x +y -y +z -z: portrait on front and back
         const base = new THREE.Mesh(baseGeo, edge); base.position.z = 3.5;
-        const rim = new THREE.Mesh(bevelGeo, new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 0.6 })); rim.position.z = 7.5;
+        const rim = new THREE.Mesh(bevelGeo, new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.6 })); rim.position.z = 6.5;
         [card, base, rim].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
         const tilt = new THREE.Group(); tilt.add(card);
         grp.add(base, rim, tilt); grp.position.set(wx, wy, 0); scene.add(grp);
@@ -657,7 +665,8 @@ export function makePainter(THREE, canvas, onFail) {
       if (s.key !== key) {
         s.key = key; s.edge.color.setHex(col);
         const pic = picFor(t.name, t.label, t.art, col);
-        s.face.map = pic.back; s.faceF.map = pic.front; s.face.needsUpdate = s.faceF.needsUpdate = true;
+        s.face.map = s.face.emissiveMap = pic.back; s.faceF.map = s.faceF.emissiveMap = pic.front;
+        s.face.needsUpdate = s.faceF.needsUpdate = true;
       }
       s.down = !!t.down;
       if (!s.drag && (Math.abs(s.x - wx) > 1 || Math.abs(s.y - wy) > 1)) {      // moved: hop to the new square
