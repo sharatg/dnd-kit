@@ -418,6 +418,8 @@ export function makePainter(THREE, canvas, onFail) {
     const t = new THREE.DataTexture(data, cols, rows, THREE.RGBAFormat); t.needsUpdate = true;
     return t;
   }
+  const dnPatch = (x, y) => { const h = (a, b) => rnd(a * 7.13 + b * 3.71 + 0.5); const i = Math.floor(x / 4), j = Math.floor(y / 4), fx = x / 4 - i, fy = y / 4 - j;
+    return (h(i, j) * (1 - fx) + h(i + 1, j) * fx) * (1 - fy) + (h(i, j + 1) * (1 - fx) + h(i + 1, j + 1) * fx) * fy; };   // slow noise over the squares
   function rnd(seed) { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); }
   function inst(geo, mat, list, shadow) {
     if (!list.length) return;
@@ -496,6 +498,33 @@ export function makePainter(THREE, canvas, onFail) {
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8d877e, roughness: 0.92, flatShading: true });
   const clothMat = new THREE.MeshStandardMaterial({ color: 0xc8b48a, roughness: 1, flatShading: true });
   const cyl = (r1, r2, h, seg) => { const g = new THREE.CylinderGeometry(r1, r2, h, seg || 10); g.rotateX(Math.PI / 2); return g; };
+  // ── the prop kit: real low-poly models (Quaternius, CC0), baked by kit/bake.py into kit.json + kit.bin ──
+  // Loaded once, after the first picture is already up; until then (or if it never comes) the simple shapes
+  // below are used, so nothing waits on it.
+  const kit = {};
+  let kitMat = null, lastMap = null;
+  (function loadKit() {
+    let base; try { base = new URL('.', import.meta.url); } catch (_) { return; }
+    const get = (name, how) => fetch(new URL(name, base)).then(r => r.ok ? r[how]() : null);
+    Promise.all([get('kit.json', 'json'), get('kit.bin', 'arrayBuffer')]).then(([j, buf]) => {
+      if (!j || !buf || dead) return;
+      const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+      for (const name in j.models) {
+        const m = j.models[name], q = new Int16Array(buf, m.pos, m.n * 3), c = new Uint8Array(buf, m.rgb, m.n * 3);
+        const pos = new Float32Array(m.n * 3), col = new Float32Array(m.n * 3);
+        for (let i = 0; i < pos.length; i++) { pos[i] = q[i] * m.ext / 32767; col[i] = lin(c[i]); }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        g.setIndex(new THREE.BufferAttribute(m.big ? new Uint32Array(buf.slice(m.idx, m.idx + m.tris * 12)) : new Uint16Array(buf.slice(m.idx, m.idx + m.tris * 6)), 1));
+        g.computeBoundingSphere(); g.computeBoundingBox();
+        kit[name] = g;
+      }
+      kitMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85, metalness: 0 });
+      kitMat.color.setScalar(2.0);                         // the packs' colours are meant for a brighter, flatter light than the map's
+      if (lastMap) setMap(lastMap);
+    }).catch(() => {});
+  })();
+  const KIT_PROP = { barrel: 'barrel', crate: 'crate', cart: 'cart', bookcase: 'bookcase', statue: 'statue', pillar: 'pillar', chest: 'chest', pot: 'pot', stump: 'stump', log: 'log', table: 'table', sacks: 'sacks' };
   function part(grp, geo, mat, x, y, z, rz) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (rz) m.rotation.z = rz; m.castShadow = m.receiveShadow = true; grp.add(m); return m; }
   const PROP_BUILD = {
     barrel(g) { part(g, cyl(17, 15, 36, 10), woodMat, 0, 0, 18); part(g, cyl(17.6, 17.6, 3, 10), ironMat, 0, 0, 8); part(g, cyl(17.6, 17.6, 3, 10), ironMat, 0, 0, 28); },
@@ -517,9 +546,11 @@ export function makePainter(THREE, canvas, onFail) {
   };
   function placeProps(props) {
     (props || []).forEach((p, i) => {
-      const b = PROP_BUILD[p.kind]; if (!b) return;
+      const kg = kitMat && (p.kind === 'rock' ? kit['rock' + (1 + (i + p.x * 3 + p.y) % 7)] : kit[KIT_PROP[p.kind]]);
+      const b = PROP_BUILD[p.kind]; if (!b && !kg) return;
       const g = new THREE.Group(), x = p.x * CELL + 50, y = -(p.y * CELL + 50);
       g.position.set(x, y, 0); scene.add(g); things.push(g);
+      if (kg) { const m = part(g, kg, kitMat, 0, 0, 0, ['bookcase', 'pillar', 'statue', 'table'].includes(p.kind) ? 0 : rnd(i * 3.7 + p.x * 11 + p.y * 7) * 6.28); if (p.kind === 'rock') m.scale.setScalar(1.15); return; }
       b(g, rnd(i * 3.7 + p.x * 11 + p.y * 7), x, y);
     });
   }
@@ -778,7 +809,10 @@ export function makePainter(THREE, canvas, onFail) {
 
 
   function setMap(m) {
-    clearThings();
+    clearThings(); lastMap = m;
+    const cold = m.mood === 'snow', grim = m.mood === 'fog' || m.mood === 'night';
+    const models = {};                                    // kit model name -> where each copy stands
+    const stand = (name, mx) => { (models[name] = models[name] || []).push(mx); };
     const cols = m.cols, rows = m.rows, data = new Uint8Array(cols * rows * 4);
     const ids = [];
     let water = false;
@@ -824,6 +858,17 @@ export function makePainter(THREE, canvas, onFail) {
       }
       else if (id === 12) walls.push(mtx(cx, cy, WALL_H / 2, 1, 1, WALL_H));
       else if (id === 8) roofs.push(mtx(cx, cy, ROOF_H / 2, 1, 1, ROOF_H));
+      else if (id === 13 && kitMat) {                   // a real tree: leafy or pine by the patch of wood it is in
+        const pine = dnPatch(x, y) > 0.56, n = 1 + Math.floor(r(1) * 5) % 5, s = 0.82 + 0.36 * r(6);
+        const name = grim && r(7) < 0.3 ? 'deadtree' + (1 + n % 3) : (pine ? 'pine' : 'tree') + (cold ? '_snow' : '') + n;
+        stand(name, mtx(cx + (r(2) - 0.5) * 24, cy + (r(3) - 0.5) * 24, 0, s, s, s * (0.9 + 0.2 * r(8)), r(4) * 6.28));
+      } else if (id === 9 && kitMat) {
+        const kinds = cold ? ['bush_snow1', 'bush_snow2'] : ['bush1', 'bush2', 'berrybush1', 'bush1', 'bush2', 'berrybush2'];
+        for (let k = 0; k < 2; k++) { const s = 0.75 + 0.4 * r(k + 13); stand(kinds[Math.floor(r(k + 3) * kinds.length) % kinds.length], mtx(cx + (k - 0.5) * 44 + (r(k + 5) - 0.5) * 16, cy + (r(k + 9) - 0.5) * 50, 0, s, s, s, r(k) * 6.28)); }
+      } else if (id === 10 && kitMat) {
+        const set = cold ? 'rock_snow' : r(2) < 0.5 ? 'rock_moss' : 'rock';
+        for (let k = 0; k < 5; k++) { const s = 0.25 + 0.5 * r(k + 20); stand(set + (1 + Math.floor(r(k + 70) * 7) % 7), mtx(cx + (r(k + 30) - 0.5) * 76, cy + (r(k + 40) - 0.5) * 76, 0, s, s, s, r(k + 60) * 6.28)); }
+      }
       else if (id === 13) {
         const s = 40 + 8 * r(1);
         trunks.push(mtx(cx, cy, TREE_H * 0.45, 1, 1, TREE_H * 0.9));
@@ -843,6 +888,7 @@ export function makePainter(THREE, canvas, onFail) {
     const lm = inst(leafGeo, leafMat, leaves, true);
     if (lm) { const c = new THREE.Color(); leaves.forEach((_, i) => { c.setHSL(0.27 + 0.05 * rnd(i + 3), 0.45, 0.24 + 0.08 * rnd(i + 9)); lm.setColorAt(i, c); }); }
     inst(rockGeo, rockMat, rocks, true);
+    for (const name in models) if (kit[name]) inst(kit[name], kitMat, models[name], true);
 
     torches.length = 0; fires.length = 0;
     placeProps(m.props);

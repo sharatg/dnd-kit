@@ -1466,6 +1466,8 @@ EXTRA_FILES = {               # kit file -> display-dir path (copied on every ap
     "battlemap/three/three.core.js": "three/three.core.js",
     "battlemap/three/LICENSE": "three/LICENSE",
     "battlemap/painted.js": "three/painted.js",
+    "battlemap/kit/kit.json": "three/kit.json",                     # prop models (Quaternius, CC0), baked by kit/bake.py
+    "battlemap/kit/kit.bin": "three/kit.bin",
     "table/table.py": "table.py",
     "table/table_common.html": "templates/table_common.html",
     "table/table_join.html": "templates/table_join.html",

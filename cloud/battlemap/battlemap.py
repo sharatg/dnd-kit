@@ -1133,7 +1133,10 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
 
     @app.route("/map/three/<name>")
     def bm_three(name):
-        """three.js for the painted map: these two files only."""
+        """three.js, the painter and the prop models for the painted map: these files only."""
+        if name in ("kit.json", "kit.bin"):                # the prop models, baked by kit/bake.py
+            return send_from_directory(three_dir, name, max_age=3600,
+                                       mimetype="application/json" if name.endswith(".json") else "application/octet-stream")
         if name not in ("three.module.js", "three.core.js", "painted.js"):
             return "Not found", 404
         return send_from_directory(three_dir, name, mimetype="text/javascript", max_age=0 if name == "painted.js" else 86400)
