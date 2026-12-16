@@ -870,7 +870,25 @@ export function makePainter(THREE, canvas, onFail) {
         g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label || '?', 0, 0);
       }
       g.restore();
-      inside(); g.strokeStyle = 'rgba(40,28,14,.75)'; g.lineWidth = 2.5; g.stroke();
+      // ink on board, not a screen: the print takes the paper's warmth and tooth, fades a little toward the rim,
+      // and the cut edge is scuffed pale where the top layer has worn
+      g.save(); inside(); g.clip();
+      g.globalCompositeOperation = 'multiply'; g.fillStyle = '#efe2c4'; g.fillRect(0, 0, TEX_W, TEX_H);
+      g.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < 2600; i++) {
+        const a = rnd(i * 1.7 + 3), lt = rnd(i * 0.91) > 0.5;
+        g.fillStyle = lt ? 'rgba(255,246,225,' + (0.03 + 0.09 * a) + ')' : 'rgba(50,34,16,' + (0.03 + 0.08 * a) + ')';
+        g.fillRect(rnd(i + 0.2) * TEX_W, rnd(i * 2.3 + 0.7) * TEX_H, 1 + (i % 7 === 0 ? 5 * a : 0), (1 + (i % 11 === 0 ? 3 * a : 0)) * KY / KX);
+      }
+      const vg = g.createRadialGradient(TEX_W / 2, TEX_H / 2, TEX_W * 0.2, TEX_W / 2, TEX_H / 2, TEX_H * 0.62);
+      vg.addColorStop(0, 'rgba(60,40,20,0)'); vg.addColorStop(1, 'rgba(60,40,20,.28)'); g.fillStyle = vg; g.fillRect(0, 0, TEX_W, TEX_H);
+      g.restore();
+      inside(); g.strokeStyle = 'rgba(40,28,14,.6)'; g.lineWidth = 2; g.stroke();
+      for (let i = 0; i < 90; i++) {                    // wear: pale nicks along the outer cut and into the print's border
+        const side = i % 4, u = rnd(i * 5.3), w = 2 + 5 * rnd(i * 1.3), h = (2 + 7 * rnd(i * 2.9)) * KY / KX;
+        const x = side === 0 ? rnd(i) * 5 : side === 1 ? TEX_W - 5 - rnd(i) * 4 : u * TEX_W, y = side < 2 ? u * TEX_H : side === 2 ? TEX_H - h - rnd(i) * 8 : rnd(i) * 40 * (0.3 + Math.abs(u - 0.5) * 3);
+        g.fillStyle = 'rgba(250,244,230,' + (0.25 + 0.5 * rnd(i * 7.7)) + ')'; g.fillRect(x, y, w, h);
+      }
     };
     paint(null);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
@@ -891,10 +909,12 @@ export function makePainter(THREE, canvas, onFail) {
   const cardGeo = (() => {
     const sh = new THREE.Shape(), w = STAND_W / 2;
     sh.moveTo(-w, 0); sh.lineTo(w, 0); sh.lineTo(w, STAND_H - ARCH); sh.absellipse(0, STAND_H - ARCH, w, ARCH, 0, Math.PI, false, 0); sh.lineTo(-w, 0);
-    const geo = new THREE.ExtrudeGeometry(sh, { depth: 5, bevelEnabled: false, curveSegments: 18 });
-    const pos = geo.attributes.position, uv = geo.attributes.uv;
+    // thick board with a slightly pressed edge; across its thickness the cut shows the layers (paper, grey core, paper)
+    const TH = 7, geo = new THREE.ExtrudeGeometry(sh, { depth: TH, bevelEnabled: true, bevelThickness: 1, bevelSize: 1, bevelSegments: 2, curveSegments: 18 });
+    const pos = geo.attributes.position, uv = geo.attributes.uv, sides = geo.groups[1];
     for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + w) / STAND_W, pos.getY(i) / STAND_H);
-    geo.rotateX(Math.PI / 2); geo.translate(0, 2.5, CARD_Z);        // stand it up: faces front and back, thickness front to back
+    for (let i = sides.start; i < sides.start + sides.count; i++) uv.setXY(i, (pos.getZ(i) + 1) / (TH + 2), 0.5);
+    geo.rotateX(Math.PI / 2); geo.translate(0, TH / 2, CARD_Z);        // stand it up: faces front and back, thickness front to back
     return geo;
   })();
   const baseGeo = (() => {               // a wedge: sloped front (group 0, carries the label), the rest plain (group 1)
@@ -905,7 +925,16 @@ export function makePainter(THREE, canvas, onFail) {
     geo.addGroup(0, 6, 0); geo.addGroup(6, 24, 1); geo.computeVertexNormals(); return geo;
   })();
   const clipGeo = new THREE.BoxGeometry(36, 9, 13), plasticMat = new THREE.MeshStandardMaterial({ color: 0x19191b, roughness: 0.45, metalness: 0.1 });
-  const paperMat = new THREE.MeshStandardMaterial({ color: 0xeadfc6, roughness: 0.8 });
+  const canvasTex = (w, h, fn) => { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d')); const t = new THREE.CanvasTexture(c); return t; };
+  const boardEdge = canvasTex(16, 4, g => {         // the cut edge of the board
+    g.fillStyle = '#b9ad98'; g.fillRect(0, 0, 16, 4); g.fillStyle = '#f1e9d6'; g.fillRect(0, 0, 4, 4); g.fillRect(12, 0, 4, 4);
+    g.fillStyle = '#a2957f'; g.fillRect(7, 0, 1, 4); g.fillRect(10, 0, 1, 4);
+  }); boardEdge.colorSpace = THREE.SRGBColorSpace;
+  const paperBump = canvasTex(128, 128, g => {      // the tooth of uncoated paper: fine grain and a few fibres
+    g.fillStyle = '#808080'; g.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 5000; i++) { const v = Math.floor(90 + 80 * rnd(i * 1.37)); g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')'; g.fillRect(rnd(i) * 128, rnd(i + 0.31) * 128, 1 + (i % 9 === 0 ? 6 * rnd(i * 3.3) : 0), 1); }
+  }); paperBump.wrapS = paperBump.wrapT = THREE.RepeatWrapping; paperBump.repeat.set(3, 6);
+  const paperMat = new THREE.MeshStandardMaterial({ map: boardEdge, roughness: 0.95 });
   let camTurn = 0, rise = LEAN;
   const standees = {};       // id -> {grp, card, base, x, y, hop, shake, tiltX, tiltY, vx, vy, lift, mats}
   // whose turn it is, who is picked, who has a condition: a bright band on the ground round the base, not a circle
@@ -922,7 +951,7 @@ export function makePainter(THREE, canvas, onFail) {
       if (!s) {
         const grp = new THREE.Group(), edge = new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.1 });
         // the portrait glows a little by itself, so it reads at night and in shadow, like a printed sticker would not
-        const face = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.05, emissive: 0xffffff, emissiveIntensity: 0.5 }), faceF = face.clone();
+        const face = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0, bumpMap: paperBump, bumpScale: 1.2, emissive: 0xffffff, emissiveIntensity: 0.2 }), faceF = face;
         const card = new THREE.Mesh(cardGeo, [face, paperMat]);      // the print on both faces, bare paper round the edge
         const tag = new THREE.MeshStandardMaterial({ roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.35 });
         const base = new THREE.Mesh(baseGeo, [tag, plasticMat]);
