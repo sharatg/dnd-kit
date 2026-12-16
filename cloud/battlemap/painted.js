@@ -17,6 +17,16 @@ const MOODS = {
   fog:   { sun: 0xdfe4ea, si: 0.9, dir: [-0.4, 0.5, 1.0], sky: 0xbfc6cc, gnd: 0x55585c, hi: 0.95, exp: 1.0, torch: 0.6, zen: [0.45, 0.48, 0.50], hor: [0.60, 0.62, 0.64], shade: 0.6 },
 };
 
+// The finishing pass per mood: bloom (how much, from how bright), colour in the shadows and in the lights, saturation,
+// contrast, how dark the corners go; and the air: cloud shadows, drifting motes, fireflies, ground mist.
+const LOOK = {
+  day:   { bloom: 0.55, thr: 1.05, lo: [0.96, 0.99, 1.06], hi: [1.05, 1.01, 0.94], sat: 1.02, con: 1.02, vig: 0.20, cloud: 0.26, motes: 1, flies: 0, mist: 0 },
+  dusk:  { bloom: 0.85, thr: 0.85, lo: [0.86, 0.84, 1.10], hi: [1.12, 0.98, 0.84], sat: 1.08, con: 1.08, vig: 0.34, cloud: 0.14, motes: 0.4, flies: 0.7, mist: 0.10 },
+  night: { bloom: 1.10, thr: 0.60, lo: [0.80, 0.90, 1.18], hi: [1.06, 1.00, 0.92], sat: 0.90, con: 1.10, vig: 0.50, cloud: 0, motes: 0, flies: 1, mist: 0.13 },
+  snow:  { bloom: 0.75, thr: 1.00, lo: [0.92, 0.98, 1.10], hi: [1.00, 1.01, 1.03], sat: 0.88, con: 1.02, vig: 0.20, cloud: 0.16, motes: 0, flies: 0, mist: 0 },
+  fog:   { bloom: 0.60, thr: 0.90, lo: [1.00, 1.02, 1.04], hi: [1.00, 1.00, 1.00], sat: 0.70, con: 0.90, vig: 0.30, cloud: 0, motes: 0, flies: 0, mist: 0 },
+};
+
 const NOISE = `
 float dnH(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float dnN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -31,7 +41,7 @@ vec2 dnV(vec2 p) { vec2 i = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0;
 
 const GROUND = `
 uniform sampler2D uMap; uniform sampler2D uField; uniform vec2 uSize; uniform float uTime; uniform float uSnow;
-uniform vec4 uDrops[12]; uniform float uBed;
+uniform vec4 uDrops[12]; uniform float uBed; uniform float uCloud;
 varying vec2 vP;
 vec2 gRip; float gRing;
 float dnT(vec2 c) {
@@ -253,7 +263,7 @@ export function makePainter(THREE, canvas, onFail) {
   const uDrops = { value: Array.from({ length: DROPS }, () => new THREE.Vector4(0, 0, -99, 0)) };
   const uRes = { value: new THREE.Vector2(1, 1) }, uMirror = { value: 0 }, uGlint = { value: new THREE.Vector3() };
   let mirror = null, mirrorBad = false, dropAt = 0, hasWater = false, mapIds = [], mapCols = 0, mapRows = 0;
-  const uRefl = { value: null }, uBed = { value: 0 };
+  const uRefl = { value: null }, uBed = { value: 0 }, uCloud = { value: 0 };
   const mirrorCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000);
   const FLIP_Z = new THREE.Matrix4().makeScale(1, 1, -1), FLIP_X = new THREE.Matrix4().makeScale(-1, 1, 1);
   function sizeMirror() {
@@ -275,7 +285,7 @@ export function makePainter(THREE, canvas, onFail) {
   const groundMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 });
   groundMat.onBeforeCompile = (sh) => {
     shared(sh); sh.uniforms.uMap = uMap; sh.uniforms.uSize = uSize; sh.uniforms.uField = uField;
-    sh.uniforms.uZen = uZen; sh.uniforms.uHor = uHor; sh.uniforms.uBed = uBed;
+    sh.uniforms.uZen = uZen; sh.uniforms.uHor = uHor; sh.uniforms.uBed = uBed; sh.uniforms.uCloud = uCloud;
     sh.uniforms.uDrops = uDrops; sh.uniforms.uRefl = uRefl; sh.uniforms.uRes = uRes; sh.uniforms.uMirror = uMirror; sh.uniforms.uGlint = uGlint;
     // the bed is cut in the vertex shader from the very field the colours use, so shore and slope agree exactly
     sh.vertexShader = 'varying vec3 vHill; float dnDrop; vec2 dnFlatN;\n' + NOISE + GROUND + sh.vertexShader
@@ -303,12 +313,86 @@ export function makePainter(THREE, canvas, onFail) {
       .replace('#include <opaque_fragment>', `{ float dnLv = vHill.x / 45.0, dnSt = length(vHill.yz);
         outgoingLight *= (1.0 + 0.05 * dnLv) * clamp(1.0 - 0.6 * dnSt + 1.9 * dot(vHill.yz, vec2(-0.6, 0.8)), 0.5, 1.4);
         float dnCl = 1.0 - smoothstep(0.0, fwidth(dnLv) * 1.6 + 0.0001, abs(fract(dnLv) - 0.5));
-        outgoingLight *= 1.0 - 0.42 * dnCl * step(0.02, dnSt); }
+        outgoingLight *= 1.0 - 0.42 * dnCl * step(0.02, dnSt);
+        // clouds passing overhead: broad soft shadows sliding across the land
+        if (uCloud > 0.0) outgoingLight *= 1.0 - uCloud * smoothstep(0.46, 0.68, dnF(vP * 0.0017 + uTime * vec2(0.011, 0.006))); }
       { float dnTi = clamp((1.0 - normalize(normal).z) * 5.0, 0.0, 1.0);
         outgoingLight += dnWetness * mix(uZen, uHor, dnTi) * (0.14 + 0.3 * dnTi);
 }
       #include <opaque_fragment>`);
   };
+  // The finishing pass. The scene is drawn into a picture that keeps brightness above white; what is brighter than a
+  // threshold (fire, spells, glints, lit windows) is blurred and laid back over it as glow; then the mood's colour,
+  // darker corners and a little grain, and only then is it squeezed into what a screen can show.
+  let post = null, postBad = false;
+  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), postTri = new THREE.BufferGeometry();
+  postTri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  const POST_VS = 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+  const fxPass = (fs, uniforms) => new THREE.ShaderMaterial({ uniforms, vertexShader: POST_VS, fragmentShader: fs, depthTest: false, depthWrite: false, toneMapped: true });
+  const pU = { tex: { value: null }, b1: { value: null }, b2: { value: null }, px: { value: new THREE.Vector2() }, dir: { value: new THREE.Vector2() },
+    thr: { value: 1 }, amt: { value: 0.6 }, lo: { value: new THREE.Vector3(1, 1, 1) }, hi: { value: new THREE.Vector3(1, 1, 1) }, sat: { value: 1 }, con: { value: 1 }, vig: { value: 0.2 }, uTime: time };
+  const brightMat = fxPass('uniform sampler2D tex; uniform vec2 px; uniform float thr; varying vec2 vUv; void main() { vec3 c = (texture2D(tex, vUv + px * vec2(-1.0, -1.0)).rgb + texture2D(tex, vUv + px * vec2(1.0, -1.0)).rgb + texture2D(tex, vUv + px * vec2(-1.0, 1.0)).rgb + texture2D(tex, vUv + px * vec2(1.0, 1.0)).rgb) * 0.25; c = min(c, vec3(5.0)); float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(thr, thr + 0.9, l), 1.0); }', pU);
+  const blurMat = fxPass('uniform sampler2D tex; uniform vec2 dir; varying vec2 vUv; void main() { vec3 c = texture2D(tex, vUv).rgb * 0.227; c += (texture2D(tex, vUv + dir * 1.385).rgb + texture2D(tex, vUv - dir * 1.385).rgb) * 0.316; c += (texture2D(tex, vUv + dir * 3.231).rgb + texture2D(tex, vUv - dir * 3.231).rgb) * 0.0703; gl_FragColor = vec4(c, 1.0); }', pU);
+  const copyMat = fxPass('uniform sampler2D tex; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(tex, vUv).rgb, 1.0); }', pU);
+  const finalMat = fxPass(`uniform sampler2D tex; uniform sampler2D b1; uniform sampler2D b2; uniform float amt; uniform vec3 lo; uniform vec3 hi; uniform float sat; uniform float con; uniform float vig; uniform float uTime; varying vec2 vUv;
+    void main() {
+      vec3 c = texture2D(tex, vUv).rgb + (texture2D(b1, vUv).rgb * 0.6 + texture2D(b2, vUv).rgb * 0.9) * amt;
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c *= mix(lo, hi, smoothstep(0.02, 0.6, l));                               // cool shadows, warm lights (or the mood's own pair)
+      c = mix(vec3(l), c, sat);
+      c = max(vec3(0.0), mix(c, (c - 0.18) * con + 0.18, smoothstep(0.0, 0.06, l)));     // leave the page's own dark surround alone
+      vec2 q = vUv - 0.5; c *= 1.0 - vig * smoothstep(0.25, 0.95, dot(q, q) * 2.2);
+      float g = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
+      c *= 0.985 + 0.03 * g;
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`, pU);
+  const postQuad = new THREE.Mesh(postTri, copyMat); postQuad.frustumCulled = false;
+  const postScene = new THREE.Scene(); postScene.add(postQuad);
+  function sizePost() {
+    if (postBad) return;
+    try {
+      const gl = renderer.getContext();
+      if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) { postBad = true; return; }
+      const b = renderer.getDrawingBufferSize(new THREE.Vector2()), w = Math.max(4, b.x), h = Math.max(4, b.y);
+      const half = (ww, hh) => new THREE.WebGLRenderTarget(Math.max(2, Math.round(ww)), Math.max(2, Math.round(hh)), { type: THREE.HalfFloatType, depthBuffer: false });
+      if (post) { post.scene.dispose(); post.a1.dispose(); post.b1.dispose(); post.a2.dispose(); post.b2.dispose(); }
+      post = { scene: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4, depthBuffer: true }), a1: half(w / 4, h / 4), b1: half(w / 4, h / 4), a2: half(w / 8, h / 8), b2: half(w / 8, h / 8), w, h };
+    } catch (e) { postBad = true; post = null; }
+  }
+  const pass = (mat, src, dst) => { postQuad.material = mat; pU.tex.value = src; renderer.setRenderTarget(dst); renderer.render(postScene, postCam); };
+  function present() {                    // draw the scene through the finishing pass (or straight, where that can't be done)
+    if (!post || postBad) { renderer.setRenderTarget(null); renderer.render(scene, cam); return; }
+    try {
+      renderer.setRenderTarget(post.scene); renderer.clear(); renderer.render(scene, cam);
+      pU.px.value.set(1 / post.w, 1 / post.h); pass(brightMat, post.scene.texture, post.a1);
+      pU.dir.value.set(4 / post.w, 0); pass(blurMat, post.a1.texture, post.b1);
+      pU.dir.value.set(0, 4 / post.h); pass(blurMat, post.b1.texture, post.a1);
+      pass(copyMat, post.a1.texture, post.a2);
+      pU.dir.value.set(8 / post.w, 0); pass(blurMat, post.a2.texture, post.b2);
+      pU.dir.value.set(0, 8 / post.h); pass(blurMat, post.b2.texture, post.a2);
+      pU.dir.value.set(8 / post.w, 0); pass(blurMat, post.a2.texture, post.b2);
+      pU.dir.value.set(0, 8 / post.h); pass(blurMat, post.b2.texture, post.a2);
+      pU.b1.value = post.a1.texture; pU.b2.value = post.a2.texture; pass(finalMat, post.scene.texture, null);
+    } catch (e) { postBad = true; renderer.setRenderTarget(null); renderer.render(scene, cam); }
+  }
+  // the air: motes drifting in daylight, fireflies after dusk. Points that move by themselves in the shader.
+  let air = null;
+  function makeAir(n, col, size, blink, height) {
+    const p = new Float32Array(n * 3), sd = new Float32Array(n);
+    for (let i = 0; i < n; i++) { p[i * 3] = rnd(i * 1.3) * W; p[i * 3 + 1] = -rnd(i * 2.7 + 0.5) * H; p[i * 3 + 2] = 12 + rnd(i * 0.77) * height; sd[i] = rnd(i * 9.1) * 100; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(sd, 1));
+    const m = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uTime: time, uCol: { value: new THREE.Color(col) }, uSize: { value: size * renderer.getPixelRatio() }, uBlink: { value: blink } },
+      vertexShader: `attribute float aSeed; uniform float uTime; uniform float uSize; uniform float uBlink; varying float vA;
+        void main() { vec3 q = position; float t = uTime * 0.25 + aSeed;
+          q.x += sin(t * 1.3 + aSeed) * 34.0 + sin(t * 0.37) * 60.0; q.y += cos(t * 1.1 + aSeed * 2.0) * 30.0 + cos(t * 0.29 + aSeed) * 50.0; q.z += sin(t * 1.7 + aSeed * 3.0) * 10.0;
+          vA = mix(0.55 + 0.45 * sin(t * 2.0 + aSeed * 5.0), pow(max(0.0, sin(uTime * (0.5 + fract(aSeed) * 0.8) + aSeed)), 6.0), uBlink);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.0); gl_PointSize = uSize * (0.6 + 0.8 * fract(aSeed * 3.7)); }`,
+      fragmentShader: 'uniform vec3 uCol; varying float vA; void main() { float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); gl_FragColor = vec4(uCol * a * a * vA, 1.0); }' }));
+    m.frustumCulled = false; m.layers.set(1); return m;
+  }
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat);
   ground.receiveShadow = true;
   scene.add(ground);
@@ -326,7 +410,7 @@ export function makePainter(THREE, canvas, onFail) {
         { float dnWv; vec4 dnSv = dnSq(vP, dnWv);
           if (!dnNat(dnT(floor(vP / ${CELL}.0))) || dnWv < 0.40) discard;
           vec3 dnC = dnWater(vP, max(dnWv - 0.44, 0.0), dnSv.g, dnWetness); diffuseColor = vec4(pow(dnC, vec3(2.2)), gAlpha); }`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.55, 0.07, dnWetness);')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.55, 0.24, dnWetness);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(normal + dnWetness * 1.5 * vec3(gRip.x, -gRip.y, 0.0));')
       // the surface mirrors the sky, more at a glancing angle and where ripples tilt it; open water also mirrors what
       // stands beside it (trees, walls, pieces, fire), and sparkles where the sun catches it
@@ -344,7 +428,7 @@ export function makePainter(THREE, canvas, onFail) {
           }
           float dnSp = dnN(vec2(vP.x * 0.05, vP.y * 0.11) + gRip * 6.0 + uTime * vec2(0.35, 0.22)) * dnN(vec2(vP.x * 0.07, vP.y * 0.14) - gRip * 5.0 - uTime * vec2(0.3, 0.4) + 9.0);
           float dnBand = smoothstep(0.35, 0.7, dnF(vP * 0.004 + vec2(uTime * 0.015, 0.0)));
-          float dnGl = smoothstep(0.5, 0.8, dnSp) * dnOpen * (1.0 - dnSeen) * (0.08 + 0.92 * dnBand) * 0.45; outgoingLight += uGlint * dnGl; diffuseColor.a = min(1.0, diffuseColor.a + dnGl);
+          float dnGl = smoothstep(0.5, 0.8, dnSp) * dnOpen * (1.0 - dnSeen) * (0.08 + 0.92 * dnBand) * 0.2; outgoingLight += uGlint * dnGl; diffuseColor.a = min(1.0, diffuseColor.a + dnGl);
         } }
       #include <opaque_fragment>`);
   };
@@ -436,7 +520,7 @@ export function makePainter(THREE, canvas, onFail) {
   const trunkGeo = new THREE.CylinderGeometry(8, 11, 1, 7);
   trunkGeo.rotateX(Math.PI / 2);
 
-  let things = [], W = 1, H = 1, animated = false, raf = 0, timer = 0, mood = MOODS.day;
+  let things = [], W = 1, H = 1, animated = false, ambient = false, raf = 0, timer = 0, mood = MOODS.day;
   const torches = [], pool = [];
   for (let i = 0; i < 8; i++) {                       // a fixed set of lights, so shaders never rebuild mid-game
     const l = new THREE.PointLight(0xffa24a, 0, 520, 1.2);
@@ -448,6 +532,7 @@ export function makePainter(THREE, canvas, onFail) {
     for (const o of things) { scene.remove(o); if (o.isInstancedMesh) o.dispose(); }
     things = [];
     if (flakes) { scene.remove(flakes); flakes.geometry.dispose(); flakes = null; }
+    if (air) { for (const a of air) { scene.remove(a); a.geometry.dispose(); a.material.dispose(); } air = null; }
     if (fogPlane) { scene.remove(fogPlane); fogPlane.geometry.dispose(); fogPlane = null; }
   }
   // per square: r water, g depth, b sand, a mud. Built squares take the average of the natural ground around
@@ -1242,6 +1327,9 @@ export function makePainter(THREE, canvas, onFail) {
     { const c = new THREE.Color(mood.sun); uGlint.value.set(c.r, c.g, c.b).multiplyScalar(mood.si * 0.42); }
     hemi.color.setHex(mood.sky); hemi.groundColor.setHex(mood.gnd); hemi.intensity = mood.hi;
     renderer.toneMappingExposure = mood.exp;
+    const look = LOOK[m.mood] || LOOK.day;
+    pU.thr.value = look.thr; pU.amt.value = look.bloom; pU.lo.value.set(...look.lo); pU.hi.value.set(...look.hi); pU.sat.value = look.sat; pU.con.value = look.con; pU.vig.value = look.vig;
+    uCloud.value = look.cloud;
     sun.target.position.set(W / 2, -H / 2, 0);
     sun.position.set(W / 2 + d.x * 2500, -H / 2 + d.y * 2500, d.z * 2500);
     const half = Math.max(W, H) * 0.8 + 200, sc = sun.shadow.camera;
@@ -1255,6 +1343,20 @@ export function makePainter(THREE, canvas, onFail) {
       flakes = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 3, sizeAttenuation: false, transparent: true, opacity: 0.85 }));
       scene.add(flakes);
     }
+    {
+      const look = LOOK[m.mood] || LOOK.day, n = Math.min(140, Math.round(cols * rows * 0.45));
+      air = [];
+      if (look.motes) air.push(makeAir(Math.round(n * look.motes), 0xfff2c8, 3.2, 0, 150));
+      if (look.flies) air.push(makeAir(Math.round(n * 0.5 * look.flies), 0xc8ff5a, 5.5, 1, 70));
+      air.forEach(a => { a.material.uniforms.uCol.value.multiplyScalar(look.flies && a.material.uniforms.uBlink.value ? 3.0 : 0.5); scene.add(a); });
+      if (look.mist) {                        // thin mist lying low over the ground after dusk
+        const g = new THREE.PlaneGeometry(W, H);
+        const mm = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uTime: time, uA: { value: look.mist } },
+          vertexShader: 'varying vec2 vP; varying vec2 vE; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xy; vE = uv; gl_Position = projectionMatrix * viewMatrix * w; }',
+          fragmentShader: NOISE + 'uniform float uTime; uniform float uA; varying vec2 vP; varying vec2 vE; void main() { float n = dnF(vP * 0.0035 + vec2(uTime * 0.012, uTime * 0.008)); vec2 e = min(vE, 1.0 - vE); gl_FragColor = vec4(0.62, 0.70, 0.85, smoothstep(0.4, 0.8, n) * uA * smoothstep(0.0, 0.08, min(e.x, e.y))); }' }));
+        mm.position.set(W / 2, -H / 2, 26); mm.layers.set(1); mm.frustumCulled = false; air.push(mm); scene.add(mm);
+      }
+    }
     if (m.mood === 'fog') {
       const g = new THREE.PlaneGeometry(W + 800, H + 800);
       fogPlane = new THREE.Mesh(g, new THREE.ShaderMaterial({
@@ -1266,6 +1368,7 @@ export function makePainter(THREE, canvas, onFail) {
     }
     fires.forEach((f, i) => { if (!torches.some(t => t.x === f.x && t.y === f.y)) torches.push({ x: f.x, y: f.y, seed: f.seed, z: f.z }); });
     animated = water || torches.length > 0 || !!flakes || !!fogPlane || m.mood === 'night' || m.mood === 'dusk';
+    ambient = !animated && !!(uCloud.value || (air && air.length));       // only the air moves: redraw slowly
     draw();
   }
 
@@ -1298,7 +1401,7 @@ export function makePainter(THREE, canvas, onFail) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2), budget = 2.2e6;
     renderer.setPixelRatio(Math.min(dpr, Math.sqrt(budget / Math.max(1, w * h))));
     renderer.setSize(w, h, false);
-    sizeMirror();
+    sizeMirror(); sizePost();
     canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
     draw();
   }
@@ -1360,10 +1463,10 @@ export function makePainter(THREE, canvas, onFail) {
         ground.visible = true; waterSheet.visible = hasWater; if (fogPlane) fogPlane.visible = true;
         for (const d of decals) d.m.visible = true;
       }
-      renderer.render(scene, cam);
+      present();
     } catch (e) { fail(e && e.message || String(e)); return; }
     if (busy && !document.hidden) draw();           // effects and moving pieces: every frame
-    else if (animated && !document.hidden && !timer) timer = setTimeout(() => { timer = 0; draw(); }, 40);
+    else if ((animated || ambient) && !document.hidden && !timer) timer = setTimeout(() => { timer = 0; draw(); }, animated ? 40 : 110);
   }
   function draw() { if (!raf && !dead) raf = requestAnimationFrame(frame); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) draw(); });
