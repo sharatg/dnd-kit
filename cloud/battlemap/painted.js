@@ -1032,12 +1032,13 @@ export function makePainter(THREE, canvas, onFail) {
     const m = UE[ev.type], pick = m && (m[ev.shape === 'projectile' && ev.then === 'burst' ? 'projectile' : ev.shape] || m['*']);
     if (!pick || !engine) return false;
     const low = ev.shape === 'burst' || ev.shape === 'aura';
+    const wide = low || ev.then === 'burst';                 // an area spell: sized to its radius (squares -> metres)
     const a = cellPos(ev.from, 80), b = cellPos(ev.to, low ? 0 : 60);
     if (a.distanceTo(b) < 20) a.z += 260;                    // cast on one's own square: it comes down from above
     const fallback = () => { effect(ev, performance.now() / 1000); draw(); };
     setTimeout(() => {
       if (!engine) return fallback();
-      engine.cast(pick[0], pick[1], a, b).then((c) => { if (!c) fallback(); else draw(); }, fallback);
+      engine.cast(pick[0], pick[1], a, b, { radius: wide ? Math.max(1, ev.size || 3) * 1.5 : 0 }).then((c) => { if (!c) fallback(); else draw(); }, fallback);
       draw();
     }, Math.max(0, startsIn || 0) * 1000);
     setTimeout(() => { if (dead) return; leaveMark(ev); const w = cellPos(ev.to, 0); splash(w.x, -w.y, 1.8); draw(); }, (Math.max(0, startsIn || 0) + 1.4) * 1000);

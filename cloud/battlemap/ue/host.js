@@ -267,13 +267,22 @@ export function createSpellEngine(renderer, { centre = { x: 0, y: 0 } } = {}) {
   }
 
   // ── casting ──
+  // which of a spell's own settings sets its reach, and how many metres of blast radius one unit of it gives
+  const SIZE = { fire: ['size', 1.3], acid: ['size', 1.6], ice: ['size', 1.5], wind: ['size', 1.5], 'black-flame': ['size', 2], light: ['sigil', 1],
+    'absolute-zero': ['radius', 1], blizzard: ['radius', 1] };
   let quiet = 1e9, simTime = 0, pending = 0;
   const _from = new THREE.Vector3(), _to = new THREE.Vector3();
   const find = (id, form) => ENTRIES.find((e) => e.spell.id === id && (!form || e.form === form || e.name === form)) ?? ENTRIES.find((e) => e.spell.id === id);
   // from, to: map points {x, y, z}. Returns a promise for the cast (null when the engine has no such spell).
-  function cast(id, form, from, to, opts = {}) {
+  // opts.radius: the spell's blast radius in metres; the spell is sized to it as far as its own limits allow
+  function cast(id, form, from, to, { radius = 0, ...opts } = {}) {
     const e = find(id, form);
     if (!e) return Promise.resolve(null);
+    const sz = SIZE[id], sp = e.spell;
+    if (sz && sz[0] in sp.params) {
+      const r = sp.ranges?.[sz[0]], v = radius > 0 ? Math.min(Math.max(radius / sz[1], r?.[0] ?? 0.3), r?.[1] ?? 3) : sp.defaults[sz[0]];
+      if (sp.params[sz[0]] !== v) { sp.params[sz[0]] = v; try { sp.inst.onParam?.(sz[0], v); } catch (_) {} }
+    }
     toE(from, _from); toE(to, _to);
     const a = _from.clone(), b = _to.clone();
     pending++; quiet = 0;

@@ -24686,40 +24686,59 @@ function vT(t, { centre: n = {
 			e.warm = !0;
 		})();
 	}
-	let Se = 1e9, Ce = 0, we = 0, Te = new e.Vector3(), Ee = new e.Vector3(), et = (e, t) => fT.find((n) => n.spell.id === e && (!t || n.form === t || n.name === t)) ?? fT.find((t) => t.spell.id === e), tt = [], rt = () => Se < 6 || we > 0, it = [];
+	let Se = {
+		fire: ["size", 1.3],
+		acid: ["size", 1.6],
+		ice: ["size", 1.5],
+		wind: ["size", 1.5],
+		"black-flame": ["size", 2],
+		light: ["sigil", 1],
+		"absolute-zero": ["radius", 1],
+		blizzard: ["radius", 1]
+	}, Ce = 1e9, we = 0, Te = 0, Ee = new e.Vector3(), et = new e.Vector3(), tt = (e, t) => fT.find((n) => n.spell.id === e && (!t || n.form === t || n.name === t)) ?? fT.find((t) => t.spell.id === e), rt = [], it = () => Ce < 6 || Te > 0, at = [];
 	return {
-		cast: function(e, t, n, r, i = {}) {
-			let a = et(e, t);
-			if (!a) return Promise.resolve(null);
-			o(n, Te), o(r, Ee);
-			let s = Te.clone(), c = Ee.clone();
-			return we++, Se = 0, xe(a.spell).then(() => (we--, Se = 0, O.focus.copy(s), X.cast(a.spell, c, {
-				form: a.form,
-				from: s,
+		cast: function(e, t, n, r, { radius: i = 0, ...a } = {}) {
+			let s = tt(e, t);
+			if (!s) return Promise.resolve(null);
+			let c = Se[e], l = s.spell;
+			if (c && c[0] in l.params) {
+				let e = l.ranges?.[c[0]], t = i > 0 ? Math.min(Math.max(i / c[1], e?.[0] ?? .3), e?.[1] ?? 3) : l.defaults[c[0]];
+				if (l.params[c[0]] !== t) {
+					l.params[c[0]] = t;
+					try {
+						l.inst.onParam?.(c[0], t);
+					} catch {}
+				}
+			}
+			o(n, Ee), o(r, et);
+			let u = Ee.clone(), d = et.clone();
+			return Te++, Ce = 0, xe(s.spell).then(() => (Te--, Ce = 0, O.focus.copy(u), X.cast(s.spell, d, {
+				form: s.form,
+				from: u,
 				target: -1,
-				...i
+				...a
 			})), (e) => {
-				throw we--, e;
+				throw Te--, e;
 			});
 		},
 		frame: function(n, i, a) {
-			if (!rt() || !$) return null;
+			if (!it() || !$) return null;
 			let o = t.getRenderTarget(), s = t.autoClear, c = t.getClearColor(new e.Color()), l = t.getClearAlpha();
 			t.autoClear = !1;
 			try {
 				n = Math.min(n, .05), j.apply(M, n);
 				let e = n * j.timeScale;
-				Ce += e, N.uTime.value = Ce % 3600, N.uDt.value = e, N.uFrame.value++, X.update(e);
+				we += e, N.uTime.value = we % 3600, N.uDt.value = e, N.uFrame.value++, X.update(e);
 				for (let t of dT) t.inst.tick?.(e);
 				_.update(e), v.update(), re(e, {
 					maxLights: u.maxLights,
 					maxShadowed: u.shadowLights
-				}), f.update(e, Ce), Y(), d.update(e), p.update(e), m.update(), h.update(R), g.update(e), y.update();
+				}), f.update(e, we), Y(), d.update(e), p.update(e), m.update(), h.update(R), g.update(e), y.update();
 				for (let t of V.systems) t.update(e, R);
 				let o = oe.material.uniforms;
 				o.uColor.value = i, o.uDepth.value = a, o.uGain.value = A, oe.render(t, $), t.setRenderTarget($), t.render(r.opaque, R), t.render(r.refract, R);
 				let s = b.render(r.fx, R, $.texture, null, null);
-				return x.active && (s = x.render(s, $.depthTexture, R)), P.params.flash = Math.max(0, (P.params.flash ?? 0) - n * 6), Se = X.count() > 0 ? 0 : Se + n, s;
+				return x.active && (s = x.render(s, $.depthTexture, R)), P.params.flash = Math.max(0, (P.params.flash ?? 0) - n * 6), Ce = X.count() > 0 ? 0 : Ce + n, s;
 			} finally {
 				t.setRenderTarget(o), t.autoClear = s, t.setClearColor(c, l);
 			}
@@ -24749,18 +24768,18 @@ function vT(t, { centre: n = {
 			w.update(t, k), t.setRenderTarget(n), N.uSunDir.value.set(e.sun.x, e.sun.z, -e.sun.y).normalize(), N.uSunColor.value.set(e.sunColor.r, e.sunColor.g, e.sunColor.b).multiplyScalar(1 / A), N.uAmbient.value.set(e.ambient.r, e.ambient.g, e.ambient.b).multiplyScalar(1 / A);
 		},
 		setBodies: function(t) {
-			for (let e of tt) e.release();
-			tt.length = 0;
+			for (let e of rt) e.release();
+			rt.length = 0;
 			for (let n of t.slice(0, 16)) {
 				let t = o(n), r = (n.r || 30) / pT, i = Math.max((n.h || 120) / pT, 2 * r), a = ne.add(new e.Vector3(t.x, t.y + r, t.z), new e.Vector3(t.x, t.y + i - r, t.z), r, 1);
-				a && tt.push(a);
+				a && rt.push(a);
 			}
 		},
 		setCentre: l,
 		topLights: function(e) {
-			it.length = 0;
-			for (let e of J.items) e.active && e.intensity > .001 && it.push(e);
-			return it.sort((e, t) => t.intensity * t.range - e.intensity * e.range), it.slice(0, e).map((e) => ({
+			at.length = 0;
+			for (let e of J.items) e.active && e.intensity > .001 && at.push(e);
+			return at.sort((e, t) => t.intensity * t.range - e.intensity * e.range), at.slice(0, e).map((e) => ({
 				x: e.pos.x * pT + i,
 				y: -e.pos.z * pT + a,
 				z: e.pos.y * pT,
@@ -24771,7 +24790,7 @@ function vT(t, { centre: n = {
 				range: e.range * pT
 			}));
 		},
-		active: rt,
+		active: it,
 		dispose: function() {
 			$?.dispose(), ge?.dispose(), _e?.dispose(), C.dispose(), X.clear();
 		},
