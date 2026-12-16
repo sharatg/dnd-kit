@@ -897,15 +897,6 @@ export function makePainter(THREE, canvas, onFail) {
     picCache[key] = both;
     return both;
   }
-  const tagCache = {};
-  function tagFor(label) {               // the label on the base, white on black
-    if (tagCache[label]) return tagCache[label];
-    const c = document.createElement('canvas'); c.width = 160; c.height = 56; const g = c.getContext('2d');
-    g.fillStyle = '#19191b'; g.fillRect(0, 0, 160, 56);
-    g.fillStyle = '#f3efe6'; g.font = 'bold ' + (label.length > 2 ? 38 : 46) + 'px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, 80, 30);
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    return (tagCache[label] = t);
-  }
   const cardGeo = (() => {
     const sh = new THREE.Shape(), w = STAND_W / 2;
     sh.moveTo(-w, 0); sh.lineTo(w, 0); sh.lineTo(w, STAND_H - ARCH); sh.absellipse(0, STAND_H - ARCH, w, ARCH, 0, Math.PI, false, 0); sh.lineTo(-w, 0);
@@ -953,18 +944,21 @@ export function makePainter(THREE, canvas, onFail) {
         // the portrait glows a little by itself, so it reads at night and in shadow, like a printed sticker would not
         const face = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0, bumpMap: paperBump, bumpScale: 1.2, emissive: 0xffffff, emissiveIntensity: 0.2 }), faceF = face;
         const card = new THREE.Mesh(cardGeo, [face, paperMat]);      // the print on both faces, bare paper round the edge
-        const tag = new THREE.MeshStandardMaterial({ roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.35 });
-        const base = new THREE.Mesh(baseGeo, [tag, plasticMat]);
+        const base = new THREE.Mesh(baseGeo, [plasticMat, plasticMat]);   // plain base: the card already says who it is
         const rim = new THREE.Mesh(clipGeo, edge); rim.position.set(0, -4, 16 + 6.5);          // the coloured clip
         [card, base, rim].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
         // where a tree, a wall or another piece stands in front, the piece still shows through as a flat shape
         // in its side's colour: drawn only where something nearer has already been drawn
         const ghost = new THREE.Mesh(cardGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthFunc: THREE.GreaterDepth, depthWrite: false }));
         ghost.renderOrder = 4; ghost.layers.set(1);
-        const tilt = new THREE.Group(); tilt.add(card, ghost);
+        // The card is built tall (height is foreshortened on screen). It tilts with its true proportions and the
+        // tallness is put back after the tilt, so a wobbling piece swings like a card instead of stretching.
+        const unstretch = new THREE.Group(); unstretch.scale.z = LEAN; unstretch.add(card, ghost);
+        const tilt = new THREE.Group(); tilt.add(unstretch);
+        const stretch = new THREE.Group(); stretch.scale.z = 1 / rise; stretch.add(tilt);
         const rings = [ringMesh(0), ringMesh(1)];
-        grp.add(base, rim, tilt, rings[0], rings[1]); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; tilt.scale.z = LEAN / rise; scene.add(grp);
-        s = standees[t.id] = { tag, rings, grp, tilt, card, ghost, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
+        grp.add(base, rim, stretch, rings[0], rings[1]); grp.position.set(wx, wy, 0); grp.rotation.z = camTurn; scene.add(grp);
+        s = standees[t.id] = { rings, grp, tilt, stretch, card, ghost, edge, face, faceF, x: wx, y: wy, from: null, hop: 0, shake: 0, flash: 0, ax: 0, ay: 0, wx: 0, wy: 0, lift: 0, liftV: 0, drag: null, key: '' };
       }
       const key = [t.name, t.label, t.art || '', col].join('|');
       if (s.key !== key) {
@@ -972,7 +966,6 @@ export function makePainter(THREE, canvas, onFail) {
         const pic = picFor(t.name, t.label, t.art, col);
         s.face.map = s.face.emissiveMap = pic.back; s.faceF.map = s.faceF.emissiveMap = pic.front;
         s.face.needsUpdate = s.faceF.needsUpdate = true;
-        s.tag.map = s.tag.emissiveMap = tagFor(String(t.label || (t.name || '?').charAt(0))); s.tag.needsUpdate = true;
       }
       s.down = !!t.down;
       s.rings.forEach((m, i) => { const c = (t.rings || [])[i]; m.visible = !!c; if (c) m.material.color.set(c); });
@@ -1238,7 +1231,7 @@ export function makePainter(THREE, canvas, onFail) {
     const tp = view.p || 0, cp = Math.cos(tp); rise = Math.max(LEAN, Math.sin(tp));
     // pieces turn to face the players, and keep the same height on screen at any tilt
     eye.set(0, -rise, cp).normalize().applyAxisAngle(new THREE.Vector3(0, 0, 1), r);
-    camTurn = r; for (const id in standees) { standees[id].grp.rotation.z = r; standees[id].tilt.scale.z = LEAN / rise; }
+    camTurn = r; for (const id in standees) { standees[id].grp.rotation.z = r; standees[id].stretch.scale.z = 1 / rise; }
     const shear = new THREE.Matrix4().set(1, 0, 0, 0, 0, cp, rise, rise * CAMZ + (1 - cp) * cy, 0, 0, 1, 0, 0, 0, 0, 1);
     cam.projectionMatrix.multiply(shear);
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
