@@ -77,6 +77,12 @@ PROPS = {
     "statue":  {"cover": "three_quarters", "cost": None, "height": 8},
     "pillar":  {"cover": "three_quarters", "cost": None, "height": 15},
     "bookcase": {"cover": "total",         "cost": None, "height": 7},
+    "chest":   {"cover": "half",           "cost": 10,   "height": 3},
+    "pedestal": {"cover": "half",          "cost": None, "height": 4},
+    "log":     {"cover": "half",           "cost": 10,   "height": 2},
+    "chair":   {"cover": None,             "cost": 10,   "height": 3},
+    "vase":    {"cover": None,             "cost": 10,   "height": 2},
+    "stump":   {"cover": None,             "cost": 10,   "height": 2},
     "campfire": {"cover": None,            "cost": 10,   "height": 1},
     "brazier": {"cover": None,             "cost": None, "height": 4},
 }

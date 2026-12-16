@@ -524,7 +524,7 @@ export function makePainter(THREE, canvas, onFail) {
       if (lastMap) setMap(lastMap);
     }).catch(() => {});
   })();
-  const KIT_PROP = { barrel: 'barrel', crate: 'crate', cart: 'cart', bookcase: 'bookcase', statue: 'statue', pillar: 'pillar', chest: 'chest', pot: 'pot', stump: 'stump', log: 'log', table: 'table', sacks: 'sacks' };
+  const KIT_PROP = { barrel: 'barrel', crate: 'crate', cart: 'cart', bookcase: 'bookcase', statue: 'statue', pillar: 'pillar', chest: 'chest', pot: 'pot', stump: 'stump', log: 'log', table: 'table', sacks: 'sacks', chair: 'chair', vase: 'vase', pedestal: 'pedestal' };
   function part(grp, geo, mat, x, y, z, rz) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (rz) m.rotation.z = rz; m.castShadow = m.receiveShadow = true; grp.add(m); return m; }
   const PROP_BUILD = {
     barrel(g) { part(g, cyl(17, 15, 36, 10), woodMat, 0, 0, 18); part(g, cyl(17.6, 17.6, 3, 10), ironMat, 0, 0, 8); part(g, cyl(17.6, 17.6, 3, 10), ironMat, 0, 0, 28); },
@@ -537,6 +537,12 @@ export function makePainter(THREE, canvas, onFail) {
     rock(g, r) { const m = part(g, rockGeo, stoneMat, 0, 0, 18, r * 6); m.scale.set(34, 28 + 8 * rnd(r), 26); },
     statue(g) { part(g, new THREE.BoxGeometry(50, 50, 14), stoneMat, 0, 0, 7); part(g, cyl(13, 16, 52, 8), stoneMat, 0, 0, 40); part(g, new THREE.IcosahedronGeometry(11, 0), stoneMat, 0, 0, 73); },
     pillar(g) { part(g, new THREE.BoxGeometry(52, 52, 10), stoneMat, 0, 0, 5); part(g, cyl(20, 20, 110, 12), stoneMat, 0, 0, 65); part(g, new THREE.BoxGeometry(52, 52, 10), stoneMat, 0, 0, 122); },
+    chest(g, r) { part(g, new THREE.BoxGeometry(44, 28, 24), woodMat, 0, 0, 12, r * 6); },
+    pedestal(g) { part(g, new THREE.BoxGeometry(46, 46, 50), stoneMat, 0, 0, 25); },
+    log(g, r) { part(g, cyl(10, 10, 78, 8), darkWoodMat, 0, 0, 10, r * 6).rotation.y = Math.PI / 2; },
+    chair(g, r) { part(g, new THREE.BoxGeometry(22, 22, 20), woodMat, 0, 0, 10, r * 6); },
+    vase(g) { part(g, cyl(8, 11, 30, 8), clothMat, 0, 0, 15); },
+    stump(g) { part(g, cyl(15, 18, 16, 8), darkWoodMat, 0, 0, 8); },
     bookcase(g) { part(g, new THREE.BoxGeometry(92, 26, 84), darkWoodMat, 0, 0, 42); },
     campfire(g, r, x, y) { for (let i = 0; i < 7; i++) { const a = i / 7 * 6.283; const m = part(g, rockGeo, stoneMat, Math.cos(a) * 26, Math.sin(a) * 26, 4); m.scale.set(8, 7, 6); }
       part(g, cyl(4, 4, 44, 6), darkWoodMat, 0, 0, 6, 0.4).rotation.y = Math.PI / 2; part(g, cyl(4, 4, 44, 6), darkWoodMat, 0, 0, 7, -0.9).rotation.y = Math.PI / 2;

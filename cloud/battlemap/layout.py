@@ -21,7 +21,7 @@ A plan is `key: value` lines:
     bushes: scattered 5
     rubble: in cottage 3
     props: 2 barrel by cottage door   (kinds: barrel crate sacks table fence lowwall cart rock statue pillar bookcase
-    props: 4 rock scattered            campfire brazier; places: by <building> door, in <building>, a region, at C4 D4)
+    props: 4 rock scattered            chest pedestal log chair vase stump campfire brazier; places: by <building> door, in <building>, a region, at C4 D4)
     light: in cottage                 (a torch; or: light: at C4)
     start: SW                         (where the heroes stand; a region or squares)
     enemy: Goblin x3 near cottage, hp 7, speed 30
@@ -45,8 +45,8 @@ GROUND = {"grass": ".", "floor": "_", "wood": "=", "stone": ":", "street": ",", 
 BLOCKS = set("#TD ")                                    # squares nobody walks through
 SLOW = set("m~^*rw")                                    # difficult terrain
 PROP_KINDS = ("barrel", "crate", "sacks", "table", "fence", "lowwall", "cart", "rock", "statue", "pillar",
-              "bookcase", "campfire", "brazier")
-PROP_BLOCKS = {"cart", "rock", "statue", "pillar", "bookcase", "brazier"}
+              "bookcase", "chest", "pedestal", "log", "chair", "vase", "stump", "campfire", "brazier")
+PROP_BLOCKS = {"cart", "rock", "statue", "pillar", "bookcase", "pedestal", "brazier"}
 REGIONS = ("nw", "n", "ne", "w", "center", "e", "sw", "s", "se")
 WORDS = {"north": "n", "south": "s", "east": "e", "west": "w", "northeast": "ne", "northwest": "nw", "southeast": "se",
          "southwest": "sw", "north-east": "ne", "north-west": "nw", "south-east": "se", "south-west": "sw",

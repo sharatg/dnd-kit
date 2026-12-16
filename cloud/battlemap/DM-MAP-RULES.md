@@ -78,8 +78,8 @@ as text. Nudge with `set: C4 #`, `clear: D5`, `seed: 2` and build again. The ful
 Text maps (.map) take extra lines before `grid:`:
 `prop: barrel D4 E4` (cover from the prop's rules), `height: 10 H1 H2 H3` (feet above the ground),
 `enemy: Thug 1 at F3, speed 30, hp 11`.
-Props: barrel, crate, sacks, table, fence, lowwall = half cover · cart, rock, statue, pillar = three-quarters ·
-bookcase = total · campfire, brazier, torch = light, no cover. `w` in the grid is a low wall (half cover, difficult).
+Props: barrel, crate, sacks, table, fence, lowwall, chest, pedestal, log = half cover · cart, rock, statue, pillar = three-quarters ·
+bookcase = total · chair, vase, stump = no cover, slow to cross · campfire, brazier, torch = light, no cover. `w` in the grid is a low wall (half cover, difficult).
 
 JSON: title, grid (rows of characters), party_start, labels, tokens. Legend: . grass  _ floor  = wood  : stone
 , street  s sand  m mud(diff)  ~ water(diff)  ^ roof(diff)  * bush(diff)  r rubble(diff)  D deep water(blocked)
