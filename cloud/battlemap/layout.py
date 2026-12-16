@@ -161,7 +161,11 @@ class Layout:
 
     def pick(self, cells: list, n: int, spread=True) -> list:
         """n free squares out of `cells` (anywhere when empty), chosen by the plan's own dice."""
-        pool = [c for c in (cells or [(x, y) for y in range(self.h) for x in range(self.w)]) if self.free(*c)]
+        if not cells:                                    # "anywhere" means outdoors: indoors only when the plan says so
+            indoors = {(xx, yy) for b in self.buildings.values() for yy in range(b["rect"][1], b["rect"][1] + b["rect"][3])
+                       for xx in range(b["rect"][0], b["rect"][0] + b["rect"][2])}
+            cells = [(x, y) for y in range(self.h) for x in range(self.w) if (x, y) not in indoors]
+        pool = [c for c in cells if self.free(*c)]
         self.rng.shuffle(pool)
         out = []
         for c in pool:
@@ -240,7 +244,8 @@ class Layout:
                                                   b["rect"][1] <= y < b["rect"][1] + b["rect"][3] for b in self.buildings.values()):
                     continue                             # never through a building
                 deep = kind == "river" and width >= 3 and 0 < k < width - 1
-                self.g[y][x] = ("D" if deep else "~") if kind == "river" else ","
+                wet = self.g[y][x] in "~D="
+                self.g[y][x] = ("D" if deep else "~") if kind == "river" else ("=" if wet else ",")   # a road bridges water
                 self.props.pop((x, y), None)
                 cells.append((x, y, i))
                 if kind == "road":
@@ -280,8 +285,10 @@ class Layout:
         cells = cells or self.region("n")
         if m:
             lw, lh = int(m.group(1)), int(m.group(2))
-            x0, y0 = min(c[0] for c in cells), min(c[1] for c in cells)
+            x0 = (min(c[0] for c in cells) + max(c[0] for c in cells) + 1 - lw) // 2      # in the middle of the place named
+            y0 = (min(c[1] for c in cells) + max(c[1] for c in cells) + 1 - lh) // 2
             cells = [(x, y) for y in range(y0, y0 + lh) for x in range(x0, x0 + lw) if self.inside(x, y)]
+        cells = [c for c in cells if self.g[c[1]][c[0]] not in "~D"]      # raised ground, not raised water
         for c in cells:
             self.heights[c] = feet
         if cells:
@@ -295,10 +302,6 @@ class Layout:
         n = next((int(t) for t in rest if t.isdigit()), None)
         if n is None:
             n = round(area * (0.6 if "dense" in rest else 0.12 if "sparse" in rest else 0.3 if cells else 0.06))
-        if not cells and what in "T*":                    # nothing grows indoors unless the plan says so
-            indoors = {(xx, yy) for b in self.buildings.values() for yy in range(b["rect"][1], b["rect"][1] + b["rect"][3])
-                       for xx in range(b["rect"][0], b["rect"][0] + b["rect"][2])}
-            cells = [(x, y) for y in range(self.h) for x in range(self.w) if (x, y) not in indoors]
         for x, y in self.pick(cells, n, spread="dense" not in rest):
             self.g[y][x] = what
 
