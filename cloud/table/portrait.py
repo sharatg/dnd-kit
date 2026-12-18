@@ -26,11 +26,11 @@ DATA = os.path.realpath(os.environ.get("DND_CAMPAIGN_ROOT", os.path.expanduser("
 RT = os.path.realpath(os.environ.get("DND_RUNTIME_DIR", "").strip() or os.path.join(DATA, ".runtime"))
 LOG = os.path.join(RT, "table_portraits.log")
 
-RATING = {             # every rating stays non-explicit; the lower ones keep people plainly dressed
+RATING = {             # kids and PG keep people plainly dressed; R adds no limits of its own (the image service has its own)
     "kids": "Friendly and suitable for young children: no weapons drawn, no blood, nothing scary. No nudity: people are clothed.",
     "pg": "Family friendly: no blood or gore. No nudity: people are clothed.",
     "pg13": "No gore. Dress and draw people as their description says, with no nudity.",
-    "r": "Gritty and adult in tone is fine. Dress and draw people as their description says; nothing sexually explicit and no nudity.",
+    "r": "Gritty and adult in tone is fine. Dress and draw people as their description says.",
 }
 
 
