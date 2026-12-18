@@ -26,11 +26,11 @@ DATA = os.path.realpath(os.environ.get("DND_CAMPAIGN_ROOT", os.path.expanduser("
 RT = os.path.realpath(os.environ.get("DND_RUNTIME_DIR", "").strip() or os.path.join(DATA, ".runtime"))
 LOG = os.path.join(RT, "table_portraits.log")
 
-RATING = {
-    "kids": "Friendly and suitable for young children: no weapons drawn, no blood, nothing scary.",
-    "pg": "Family friendly: no blood or gore.",
-    "pg13": "No gore.",
-    "r": "Gritty and adult in tone is fine.",
+RATING = {             # every rating stays non-explicit; the lower ones keep people plainly dressed
+    "kids": "Friendly and suitable for young children: no weapons drawn, no blood, nothing scary. No nudity: people are clothed.",
+    "pg": "Family friendly: no blood or gore. No nudity: people are clothed.",
+    "pg13": "No gore. Dress and draw people as their description says, with no nudity.",
+    "r": "Gritty and adult in tone is fine. Dress and draw people as their description says; nothing sexually explicit and no nudity.",
 }
 
 
@@ -109,14 +109,14 @@ def scene_prompt(caption: str, desc: str, s: dict) -> str:
     return (f"Art style, above all else: {s['style']}. "
             f"Illustration of a moment from a tabletop adventure, titled \"{caption}\": {desc.strip()}. "
             f"Wide composition, expressive characters. "
-            f"No text, letters, captions or watermarks. {KIND}No nudity: people are clothed. {RATING.get(s['rating'], RATING['kids'])}")
+            f"No text, letters, captions or watermarks. {KIND}{RATING.get(s['rating'], RATING['kids'])}")
 
 
 def prompt_for(name: str, desc: str, s: dict) -> str:
     return (f"Art style, above all else: {s['style']}. "
             f"Character portrait of {name}: {desc.strip()}. "
             f"Head and shoulders (for an animal, its head and upper body), one character, centered, plain softly lit background. "
-            f"No text, letters, captions or watermarks. {KIND}No nudity: people are clothed. {RATING.get(s['rating'], RATING['kids'])}")
+            f"No text, letters, captions or watermarks. {KIND}{RATING.get(s['rating'], RATING['kids'])}")
 
 
 def record_cost(s: dict, res: dict, scene: bool):
@@ -182,7 +182,9 @@ def photo_prompt(refs: list) -> str:
                 "(face shape, features, skin tone, hair), as the fantasy character described and in the same illustration style. Where the "
                 "description contradicts the photo (species, age, hair, armour), follow the description. Do not copy the photo's clothes or "
                 "background.")
-    return out + " Show these people respectfully: fully clothed, never sexual, never gravely injured or humiliated."
+    if photos:                                # a real person's likeness: always modest, whatever the game's rating
+        out += " Show these people respectfully: fully clothed, never sexual, never gravely injured or humiliated."
+    return out
 
 
 def multipart(fields: dict, files: list) -> tuple:
