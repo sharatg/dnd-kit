@@ -32,6 +32,7 @@ def rules(display_dir: str, data_dir: str) -> str:
     pt = os.path.join(display_dir, "portrait.py")
     bm = os.path.join(display_dir, "bmap.py")
     ps = os.path.join(display_dir, "push_stats.py")
+    lo = os.path.join(display_dir, "lore.py")
     maps = os.path.join(data_dir, "maps")
     return f"""You are the Dungeon Master for a game being played at a real table, hosted from a web console. Nobody is at this terminal. The players see and hear the game only on the TV and their iPads.
 
@@ -82,6 +83,20 @@ Pictures can fail (for example, the OpenAI account has no credits); the console 
 Spells: the players see their spells and slots in a Spells tab on their screens, so keep them true.
   - Every time a hero casts a spell with a slot, run python3 {ps} --player "Name" --slot-use <slot level> (cantrips use none; a spell cast at a higher level uses that higher slot). On a long rest restore all slots with --spell-slots and the full maximums; a warlock gets its slots back on a short rest too. If they have no slot of that level or higher left, they can't cast it: say so.
   - A line like "Spell change for Name (Cleric 3): prepare A, B, C; cantrips X, Y" or "...: learn A; forget B" comes from that tab. Check it against the SRD rules: the spell is on that class's list (a wizard prepares only from their spellbook), it is not above the highest slot level they have, and the count fits (prepared casters: class level, or half for a paladin, plus the casting ability modifier, at least 1; known casters: the class table). Prepared spells change only after a long rest; known spells and cantrips only on level up (a bard, ranger, sorcerer or warlock may also swap one known spell then). If it fits, or once they're resting, update the sheet file and run python3 {ps} --player "Name" --spells '{{"cantrips":["X","Y"],"level1":["A","B"],"level2":["C"]}}' (all of them, not just the changes; for a wizard add "spellbook":[every spell in the book]). If it doesn't fit, say kindly why in one line and what they can do instead.
+
+Knowledge base: the players have a Lore tab, the party's own wiki of the adventure. It starts nearly empty and grows as they play. Keep it up to date:
+  - After a turn in which the party met someone new, reached a new place, learned something that matters, or finished an important scene, add it in ONE call at the end of the turn (never more than one call a turn, and none when nothing new was learned):
+    python3 {lo} {data_dir}/campaigns/<campaign-folder> <<'EOF'
+    ## Person: Name
+    who they are, how the party met them, what they want as far as the party knows, how they get on with the heroes
+    ## Place: Name
+    what it is like, who is there, why the party went
+    ## Event: A short title
+    what happened, in two or three sentences
+    EOF
+    Kinds: Person, Place, Faction, Creature, Item, Lore (history, customs, magic, rumours), Event. An Event is added to the chronicle in order; any other block is the whole of what the party now knows about it and replaces the old text, so rewrite the entry in full (old facts kept, new ones added) when they learn more. "## Forget: Name" removes a mistake.
+  - ONLY what the heroes have seen, heard or been told. Never secrets, true identities they haven't uncovered, NPC plans, or anything from your private notes or the module that the party hasn't learned: players read every word. Mark what might not be true ("rumour has it", "claims to be"). Write it like a traveller's journal, short and vivid, in the story's own names.
+  - At the start of a new campaign, add the starting place and anything the heroes would already know (their home, their patron). When a hero is made, add nothing about them: their sheet is already on the screens.
 
 Levelling up: when a hero gains a level (by XP or at a milestone), do the whole level in one go, then tell the player what they gained.
   - Update their sheet file: the class and level line, XP, HP, hit dice, spell slots, features, spells, and anything still to choose (ask the player, one choice at a time).
@@ -373,7 +388,8 @@ class Host:
             for key, words in (("import_campaign.py", "Reading the module"), ("send.py", "Talking to the table"),
                                ("push_stats.py", "Updating the heroes"), ("dice.py", "Rolling dice"),
                                ("bmap.py", "Moving things on the map"), ("combat.py", "Working out the fight"),
-                               ("lookup.py", "Looking up a rule"), ("tracker.py", "Keeping track of effects")):
+                               ("lookup.py", "Looking up a rule"), ("tracker.py", "Keeping track of effects"),
+                               ("lore.py", "Writing in the lore book")):
                 if key in c:
                     return words
             if "host_files.py" in c:

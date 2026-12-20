@@ -183,6 +183,21 @@ n2 = len(open(H + "/fake_prompts.log").readlines())
 open(RT + ".input_queue", "a").write("[Ash]: flood one\n[Ash]: flood two\n[Bea]: I keep watch\n[Ash]: flood three\n"); time.sleep(5)
 fp = [json.loads(x)["p"] for x in open(H + "/fake_prompts.log")][n2:]
 ok("one move per hero per turn: the latest wins", len(fp) == 1 and "flood three" in fp[0] and "flood one" not in fp[0] and "flood two" not in fp[0] and "[Bea]: I keep watch" in fp[0], fp)
+# the Lore tab: the DM writes it with lore.py; players read only the game being played
+import subprocess as _sp
+_LP = H + "/.claude/plugins/cache/neural-initiative/dm/2.7.0/skills/dnd/display/lore.py"; _CD = H + "/.claude/dnd/campaigns/testcamp"
+_env = dict(os.environ, DND_CAMPAIGN_ROOT=H + "/.claude/dnd")
+ok("lore: empty to start", J(G(a, "GET", "/lore")).get("entries") == [], J(G(a, "GET", "/lore")))
+_r = _sp.run([sys.executable, _LP, _CD], input="## Person: Ilsa Varn\nCaptain of the watch at Thornford.\n## Place: Thornford\nA market town.\n## Event: The bridge\nThe party held the burning bridge.\n", capture_output=True, text=True, env=_env)
+_l = J(G(a, "GET", "/lore"))
+ok("lore: the DM adds people, places and events", _r.returncode == 0 and [e["name"] for e in _l["entries"]] == ["Ilsa Varn", "Thornford"] and _l["chronicle"][0]["title"] == "The bridge", (_r.stdout, _r.stderr, _l))
+_sp.run([sys.executable, _LP, _CD], input="## Person: ilsa varn\nCaptain of the watch; owes the party a favour.\n", capture_output=True, text=True, env=_env)
+_l2 = J(G(a, "GET", "/lore"))
+ok("lore: learning more rewrites the entry", len(_l2["entries"]) == 2 and "favour" in _l2["entries"][0]["text"] and _l2["rev"] > _l["rev"], _l2)
+ok("lore: the check-in carries its revision", hello(a, ["Ash"]).get("lore_rev") == _l2["rev"])
+_r = _sp.run([sys.executable, _LP, H + "/.claude/dnd/characters"], input="## Person: X\ny\n", capture_output=True, text=True, env=_env)
+ok("lore: refuses anything but a campaign folder", _r.returncode != 0 and not os.path.exists(H + "/.claude/dnd/characters/lore.json"), _r.stderr)
+ok("lore: no other campaign by query", J(G(a, "GET", "/lore?campaign=other-world")).get("rev") == _l2["rev"])
 # line of sight (a per-game trial setting): players get only foes the party can see; the DM sees all
 T("POST", "/game/save", {"map_vision": "party", "map_style": "painted"})
 D5("POST", "/map/dm", {"op": "load", "map": {"name": "lostest", "grid": ["..........", ".####.....", ".#..#.....", ".####.....", "..........", ".........."], "party_start": ["B5", "C5"]}})

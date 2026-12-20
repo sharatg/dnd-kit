@@ -1573,7 +1573,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                         "playing; save the character, push it to the display, and bring it into the story at the next natural moment.")
         if changed:
             push()
-        out = {"ok": True, "status": st}
+        out = {"ok": True, "status": st, "lore_rev": lore_rev()}
         if seat == "hero" and len(heroes) == 1 and heroes[0] in game["players"]:
             own = heroes_of(heroes[0])
             if own:
@@ -1697,6 +1697,30 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 return jsonify({"spells": [], "error": f"SRD not available ({e})"})
         r = jsonify({"spells": spell_list})
         r.headers["Cache-Control"] = "private, max-age=3600"
+        return r
+
+    def lore_now() -> dict:
+        """The current campaign's knowledge base, as the players see it."""
+        import lore
+        with lock:
+            camp = game.get("campaign") or ""
+        if not camp or "/" in camp or camp.startswith(".") or not (camp_root / camp).is_dir():
+            return lore.public(lore.empty())
+        return lore.public(lore.load(camp_root / camp))
+
+    def lore_rev() -> int:
+        try:
+            with lock:
+                camp = game.get("campaign") or ""
+            return int(json.load(open(camp_root / camp / "lore.json", encoding="utf-8")).get("rev", 0)) if camp and "/" not in camp else 0
+        except (OSError, ValueError, AttributeError):
+            return 0
+
+    @app.route("/lore")
+    def tb_lore():
+        """The Lore tab: people, places and events the party has learned about (only the game being played)."""
+        r = make_response(jsonify(lore_now()))
+        r.headers["Cache-Control"] = "no-store"
         return r
 
     @app.route("/portraits")

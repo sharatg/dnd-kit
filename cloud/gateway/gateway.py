@@ -27,7 +27,7 @@ COOKIE = "__Host-dnd" if SECURE else "dnd"          # a player's sign-in; a TV h
 COOKIES = {"player": COOKIE, "tv": COOKIE + "-tv"}
 
 PAGES = {"/": None, "/join": None, "/play": "player", "/tv": "tv", "/map": None}
-GETS = {"/game", "/portraits", "/map/state", "/map/reach", "/map/path", "/map/targets", "/map/area", "/map/time", "/srd-lookup", "/srd-spells", "/favicon.ico"}
+GETS = {"/game", "/portraits", "/lore", "/map/state", "/map/reach", "/map/path", "/map/targets", "/map/area", "/map/time", "/srd-lookup", "/srd-spells", "/favicon.ico"}
 GET_RE = re.compile(r"/(?:portrait|scene|audio/sfx|map/img|map/three|icons)/[^/\\]{1,120}")
 STREAMS = {"/stream", "/map/stream"}
 POSTS = {

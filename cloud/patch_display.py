@@ -1515,6 +1515,7 @@ EXTRA_FILES = {               # kit file -> display-dir path (copied on every ap
     "table/speech_gate.py": "speech_gate.py",
     "table/invites.py": "invites.py",
     "table/transcript.py": "transcript.py",
+    "table/lore.py": "lore.py",                                       # the party's knowledge base (Lore tab)
     "table/library.py": "library.py",
     "table/claude_spend.py": "claude_spend.py",
     "table/table_transcript.html": "templates/table_transcript.html",
