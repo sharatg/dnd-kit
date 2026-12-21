@@ -71,7 +71,7 @@ window.T = (function () {
   T.theme(localStorage.getItem('dnd_table_theme') || 'dark');
   T.seat = () => { try { return JSON.parse(localStorage.getItem(T.seatKey) || 'null'); } catch (_) { return null; } };
   T.gen = () => { const s = T.seat(); return (s && s.gen) || 0; };
-  T.leave = () => { localStorage.removeItem(T.seatKey); T.post('/game/bye', { device: T.device }); location.href = T.token === 'invite' && T.as ? '/?as=' + T.as : '/'; };
+  T.leave = () => { localStorage.removeItem(T.seatKey); fetch('/game/bye', { method: 'POST', headers: T.headers(), body: JSON.stringify({ device: T.device }), keepalive: true }).catch(() => {}); location.href = T.token === 'invite' && T.as ? '/?as=' + T.as : '/'; };
   T.hp = (p) => {
     const hp = p.hp || {}; const cur = +hp.current || 0, max = +hp.max || 1;
     const f = Math.max(0, Math.min(1, cur / max));

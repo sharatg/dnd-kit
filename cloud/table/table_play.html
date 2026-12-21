@@ -143,6 +143,16 @@
   @keyframes pulse { 50% { opacity: .25; } }
   .compose { flex-shrink: 0; padding: 14px 20px 18px; border-top: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
   .compose label { font-weight: 600; font-size: 15px; color: var(--ink2); display: flex; justify-content: space-between; }
+  #people { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; color: var(--ink2); }
+  #people[hidden] { display: none; }
+  #people span { display: inline-flex; align-items: center; gap: 6px; }
+  #people i { width: 8px; height: 8px; border-radius: 4px; background: var(--green); flex: none; }
+  #people .away i, #people .left i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink2); }
+  #people .left { opacity: .7; }
+  #people .busy { color: var(--ink); font-weight: 600; }
+  #people .busy i { animation: busydot 1s ease-in-out infinite alternate; }
+  @keyframes busydot { to { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { #people .busy i { animation: none; } }
   #status { font-weight: 500; color: var(--green); }
   textarea { resize: none; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line2); background: var(--bg); color: var(--ink); font: 500 18px var(--sans); }
   .crow { display: flex; gap: 12px; }
@@ -188,7 +198,7 @@
     #app { grid-template-columns: minmax(200px, 26vw) minmax(0, 1fr); }
     .mhead { height: 44px; } #turnpill { height: 30px; font-size: 13px; padding: 0 12px; } #themebtn, #mapbtn, #voicebtn, .vtabs button { height: 36px; }
     #storybox { padding: 10px 16px; } #story { font-size: 18px; }
-    .compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 6px 12px 8px; gap: 6px 10px; } .compose label { grid-column: 1 / -1; font-size: 13px; }
+    .compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 6px 12px 8px; gap: 6px 10px; } .compose label, #people { grid-column: 1 / -1; font-size: 13px; }
     textarea { height: 46px; padding: 10px 12px; font-size: 16px; } #talk { width: 150px; flex: none; } #talk, #send { height: 46px; font-size: 15px; } #send { width: 84px; }
     .roll { padding: 14px 20px; gap: 8px; max-height: 96vh; overflow-y: auto; } .die { width: 84px; height: 84px; font-size: 40px; } #rollbtn { height: 52px; font-size: 20px; } .roll h3 { font-size: 22px; }
   }
@@ -249,6 +259,7 @@
       <div id="lorebody"></div>
     </div>
     <div class="compose">
+      <div id="people" aria-label="Other players" hidden></div>
       <label for="move"><span id="movelabel">Your move</span><span id="status" role="status"></span></label>
       <textarea id="move" rows="2" placeholder="Type what your hero does, or hold the button and say it"></textarea>
       <div class="crow">
@@ -858,7 +869,7 @@
     if (r._status === 202) { $('status').textContent = 'Waiting for the grown-up to let this iPad in'; $('send').disabled = false; return; }
     if (r._status >= 200 && r._status < 300) {
       await T.post('/player-input/ready', { character: sel, ready: true });
-      $('move').value = ''; $('move').blur();
+      $('move').value = ''; $('move').blur(); clearTimeout(idle); setDoing('');
       $('status').textContent = dmBusy ? 'Held until the DM finishes this turn. Sending again replaces it.' : 'Sent! The DM will answer soon.';
     } else $('status').textContent = 'Did not send (' + (r._status || 'no Wi-Fi') + '). Tap Send again.';
     $('send').disabled = false;
@@ -1254,16 +1265,41 @@
     if (rolling && rolling.req.request_id === id && !$('rollbtn').disabled) finishRoll();
   }
 
+  // ── who else is here ────────────────────────────────────────────────
+  // The others see that this player is typing, talking or away, never what they write.
+  let doing = '', doingAt = 0, idle = 0;
+  function setDoing(v) {
+    if (document.hidden) v = 'away';
+    if (v === doing && (!v || v === 'away' || Date.now() - doingAt < 4000)) return;
+    doing = v; doingAt = Date.now();
+    fetch('/game/doing', { method: 'POST', headers: T.headers(), body: JSON.stringify({ device: T.device, doing: v }), keepalive: true }).catch(() => {});
+  }
+  const talking = () => $('talk').classList.contains('on');
+  $('move').addEventListener('input', () => {
+    clearTimeout(idle);
+    if (!$('move').value.trim()) return setDoing('');
+    setDoing('typing'); idle = setTimeout(() => setDoing(''), 5000);
+  });
+  new MutationObserver(() => { clearTimeout(idle); setDoing(talking() ? 'talking' : ''); }).observe($('talk'), { attributes: true, attributeFilter: ['class'] });
+  setInterval(() => { if (talking()) setDoing('talking'); }, 4000);
+  document.addEventListener('visibilitychange', () => { clearTimeout(idle); setDoing(talking() ? 'talking' : ''); });
+  const DOES = { typing: 'is typing…', talking: 'is talking…', here: 'is here', away: 'is away', left: 'left' };
+  function paintPeople(list) {
+    const el = $('people'), others = (list || []).filter(p => DOES[p.doing] && !seatHeroes.some(h => T.same(h, p.name)));
+    el.innerHTML = others.map(p => '<span class="' + (/ing$/.test(p.doing) ? 'busy' : p.doing) + '"><i></i>' + T.esc(p.name) + ' ' + DOES[p.doing] + '</span>').join('');
+    el.hidden = !others.length;
+  }
+
   // ── connection ──────────────────────────────────────────────────────
   function hello() {
-    return T.post('/game/hello', { device: T.device, seat: 'hero', heroes: seatHeroes, label: navigator.platform || '', gen: T.gen() }).then(j => {
+    return T.post('/game/hello', { device: T.device, seat: 'hero', heroes: seatHeroes, label: navigator.platform || '', gen: T.gen(), doing: document.hidden ? 'away' : doing }).then(j => {
       if (j && j.wrong) { $('status').textContent = 'This page was signed out: another link was opened in this browser. Open your own link again.'; return true; }
       if (j && (j.kicked || j.rejoin || j._status === 403 || j._status === 401)) { T.leave(); return false; }
       if (j && j.ok && j.mine && !seatHeroes.some(h => j.mine.some(m => T.same(m, h)))) {     // the DM has made this player's hero
         location.href = '/play?heroes=' + encodeURIComponent(j.mine.join(',')); return false;
       }
       if (j && j.status === 'ended') $('status').textContent = 'The game is over for tonight.';
-      if (j && j.ok) loreTick(j.lore_rev);
+      if (j && j.ok) { loreTick(j.lore_rev); paintPeople(j.status === 'ended' ? [] : j.people); }
       return !!(j && j.ok);
     });
   }
@@ -1276,6 +1312,7 @@
     if (p.clear) story.clear();
     if (p.stats) { stats = Object.assign(stats, p.stats); followTurn(); renderAll(); heroToMap(); }
     if (p.table) { game = Object.assign(game, p.table); paintVoice(); }
+    if (p.table_people) paintPeople(p.table_people);
     if (p.table_show) showPic(p.table_show);
     if (p.table_spoken) { const s = p.table_spoken; story.reveal(s.id, s.failed || s.done ? Infinity : s.part); voiceSpoken(s); }
     if (p.staged_inputs) story.staged(p.staged_inputs);

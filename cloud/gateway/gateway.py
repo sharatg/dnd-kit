@@ -31,7 +31,7 @@ GETS = {"/game", "/portraits", "/lore", "/map/state", "/map/reach", "/map/path",
 GET_RE = re.compile(r"/(?:portrait|scene|audio/sfx|map/img|map/three|icons)/[^/\\]{1,120}")
 STREAMS = {"/stream", "/map/stream"}
 POSTS = {
-    "player": {"/game/join", "/game/hello", "/game/bye", "/player-input/stage", "/player-input/ready",
+    "player": {"/game/join", "/game/hello", "/game/doing", "/game/bye", "/player-input/stage", "/player-input/ready",
                "/player-input/unstage", "/player-input/dice", "/player-input/inspiration", "/map/move", "/map/undo",
                "/map/act", "/map/endturn", "/hear/start", "/me/photo", "/me/photo/delete",
                "/tts"},          # the narrator on a player's own screen: story lines only, made once and shared
@@ -43,7 +43,7 @@ HERO_POSTS = {"/player-input/stage", "/player-input/ready", "/player-input/unsta
 MAP_HERO_POSTS = ("/map/move", "/map/undo", "/map/act", "/map/endturn")
 # What a screen may see on the live feed. Anything new is hidden until it is added here.
 FEED = {"text", "action", "player", "npc", "dice", "scene", "sfx", "replay_batch", "clear", "stats", "table", "table_spoken",
-        "table_cmd", "table_show", "table_host", "dice_request", "dice_request_cancelled", "dice_pending", "staged_inputs",
+        "table_cmd", "table_show", "table_people", "table_host", "dice_request", "dice_request_cancelled", "dice_pending", "staged_inputs",
         "queue_status", "dm_processing", "inspiration_award", "xp_award", "milestone_award", "milestone_spend", "reason",
         "label", "effect_expired", "hb"}
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -401,11 +401,15 @@ async def post(req, path, iid, inv, sess):
         if f["status"] == "live" and (any(h.lower() in others for h in heroes) or any(h.lower() not in f["names"] or not claim(h, iid, take=True) for h in heroes)):
             return web.json_response({"ok": False, "rejoin": True, "error": "Someone else has that seat."})
         b = {"device": device, "seat": "tv" if role == "tv" else "hero", "heroes": heroes, "gen": b.get("gen"),
-             "voice": bool(b.get("voice")), "label": "TV" if role == "tv" else "Player"}
+             "doing": str(b.get("doing") or "")[:10], "voice": bool(b.get("voice")), "label": "TV" if role == "tv" else "Player"}
     elif path == "/game/bye":
         for k in [k for k, c in claims.items() if c[0] == iid]:
             del claims[k]
         b = {"device": device}
+    elif path == "/game/doing":
+        if not limit.ok("do:" + iid, 60, 60):
+            return err("Too often.", 429)
+        b = {"device": device, "doing": str(b.get("doing") or "")[:10]}
     elif path in HERO_POSTS:
         if f["status"] != "live":
             return err("No game is running.", 409)

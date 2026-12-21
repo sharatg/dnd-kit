@@ -92,6 +92,19 @@ G(a, "POST", "/player-input/ready", {"character": "Ash", "ready": True}); time.s
 lines = [e[1] for e in ev if e[0] == "ev"]
 ok("feed shows DM and player words", any("lantern" in str(l.get("text")) for l in lines) and any("zebra" in str(l.get("text")) and l.get("player") for l in lines))
 ok("player words shown once", sum("zebra" in str(l.get("text")) for l in lines) == 1)
+# who else is here: typing, away, left
+_ppl = lambda: {p["name"]: p["doing"] for p in hello(a, ["Ash"]).get("people", [])}
+_do = lambda ck, x, **k: G(ck, "POST", "/game/doing", dict({"device": "spoof", "doing": x}, **k))
+hello(b, ["Bea"]); ok("people: both players are here", _ppl() == {"Ash": "here", "Bea": "here"}, _ppl())
+_do(b, "typing", text="PEEK-DRAFT"); time.sleep(1)
+ok("people: typing reaches the other screen's feed", any({"name": "Bea", "doing": "typing"} in e[1].get("table_people", []) for e in ev if e[0] == "ev"))
+ok("people: what they write is not sent", "PEEK-DRAFT" not in json.dumps(ev))
+_do(b, "<b>rude</b>"); ok("people: only known words", _ppl().get("Bea") == "here", _ppl())
+_do(b, "typing"); time.sleep(9.5); ok("people: typing runs out by itself", _ppl().get("Bea") == "here", _ppl())
+_do(b, "away"); ok("people: screen put away", _ppl().get("Bea") == "away", _ppl())
+ok("people: the TV and strangers cannot set it", _do(v, "typing")[0] == 404 and _do(None, "typing")[0] in (401, 403, 404))
+G(b, "POST", "/game/bye", {}); ok("people: leaving shows", _ppl().get("Bea") == "left", _ppl())
+ok("people: and coming back", hello(b, ["Bea"])["ok"] and _ppl().get("Bea") == "here", _ppl())
 r = T("POST", "/dice-request", {"character": "Ash", "spec": "1d20", "modifier": 2}); rid = J(r).get("request_id")
 d = J(G(a, "POST", "/player-input/dice", {"character": "Ash", "spec": "20d100", "modifier": 100, "request_id": rid})); ok("dice cannot be rigged", 3 <= d.get("total", 0) <= 22, (r, d))
 T("POST", "/game/guide", {"text": "SECRET-GUIDANCE", "when": "next"}); T("POST", "/game/notice", {"text": "SECRET-NOTICE"}); time.sleep(1)

@@ -358,6 +358,38 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
         out.sort(key=lambda x: (x["seat"] != "tv", x["seat"]))
         return out
 
+    DOING = ("typing", "talking", "away")
+    left: dict = {}                      # hero -> when their player left the table
+    shown_people = {"v": None}
+
+    def people() -> list:
+        """What each player is doing, for the other screens. Call with the lock. Never carries what they write."""
+        now, best = time.time(), {}
+        rank = {"typing": 4, "talking": 4, "here": 3, "away": 2, "left": 1}
+        seen = [(h, "left", now - t) for h, t in left.items()]
+        for d in devices.values():
+            if d["seat"] != "hero" or d.get("kicked"):
+                continue
+            ago, st = now - d["last"], d.get("doing") or "here"
+            if ago > (100 if st == "away" else ONLINE_SECS):     # browsers slow a hidden page's check-ins to one a minute
+                st = "left"
+            elif st in ("typing", "talking") and now - d.get("doing_at", 0) > 9:
+                st = "here"
+            seen += [(h, st, ago) for h in d["heroes"]]
+        for h, st, ago in seen:
+            if (st != "left" or ago < 900) and rank[st] > rank.get(best.get(h, ""), 0):
+                best[h] = st
+        return [{"name": h, "doing": best[h]} for h in sorted(best)]
+
+    def push_people() -> list:
+        with lock:
+            now_ = people()
+            new = now_ != shown_people["v"]
+            shown_people["v"] = now_
+        if new:
+            broadcast({"table_people": now_})
+        return now_
+
     def public() -> dict:
         """What every page may see: no code, no token."""
         out = {k: game[k] for k in ("name", "campaign", "tone", "rating", "status",
@@ -401,7 +433,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
     console_cookies: dict = {}           # session -> expiry (a restart signs everyone out)
     pin_bad = {"n": 0, "until": 0.0}
     PIN_FILE = os.path.expanduser("~/.config/claude-dnd/console-pin")
-    PLAYER_PATHS = {"/game", "/game/hello", "/game/spoken", "/game/bye", "/game/save", "/tts",
+    PLAYER_PATHS = {"/game", "/game/hello", "/game/doing", "/game/spoken", "/game/bye", "/game/save", "/tts",
                     "/player-input/dice", "/player-input/ready", "/player-input/stage",
                     "/player-input/unstage", "/player-input/inspiration", "/map/move", "/map/undo", "/map/act", "/map/endturn",
                     "/hear/start"}
@@ -968,6 +1000,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                 game["code"] = new_code()
                 game["begun"] = False
                 devices.clear()
+                left.clear()
                 save()
             if host:
                 host.stop()
@@ -1558,7 +1591,10 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             if (not d or d["seat"] != seat or d["heroes"] != heroes or d.get("voice") != voice
                     or time.time() - d["last"] > ONLINE_SECS):
                 changed = True
-            devices[did] = {"seat": seat, "heroes": heroes, "ip": request.remote_addr or "",
+            for h in heroes:
+                left.pop(h, None)
+            doing = b.get("doing") if b.get("doing") in DOING else ""
+            devices[did] = {"seat": seat, "heroes": heroes, "doing": doing, "doing_at": time.time(), "ip": request.remote_addr or "",
                             "last": time.time(), "kicked": False, "voice": voice,
                             "label": str(b.get("label", ""))[:40]}
             st = game["status"]
@@ -1575,7 +1611,7 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
                         "playing; save the character, push it to the display, and bring it into the story at the next natural moment.")
         if changed:
             push()
-        out = {"ok": True, "status": st, "lore_rev": lore_rev()}
+        out = {"ok": True, "status": st, "lore_rev": lore_rev(), "people": push_people()}
         if seat == "hero" and len(heroes) == 1 and heroes[0] in game["players"]:
             own = heroes_of(heroes[0])
             if own:
@@ -1873,8 +1909,26 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             return bad("forbidden", 403)
         did = str(body().get("device", ""))[:64]
         with lock:
-            devices.pop(did, None)
+            d = devices.pop(did, None)
+            if d and not d.get("kicked"):
+                left.update({h: time.time() for h in d["heroes"]})
         push()
+        push_people()
+        return jsonify({"ok": True})
+
+    @app.route("/game/doing", methods=["POST"])
+    def tb_doing():
+        """A player started or stopped typing or talking, or put their screen away. Only that word, never the text."""
+        if not token_ok():
+            return bad("forbidden", 403)
+        b = body()
+        with lock:
+            d = devices.get(str(b.get("device", ""))[:64])
+            if not d or d.get("kicked") or d["seat"] != "hero":
+                return jsonify({"ok": False})
+            d["doing"] = b.get("doing") if b.get("doing") in DOING else ""
+            d["doing_at"] = d["last"] = time.time()
+        push_people()
         return jsonify({"ok": True})
 
     @app.route("/game/guide", methods=["POST"])
