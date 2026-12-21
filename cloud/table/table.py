@@ -213,6 +213,8 @@ def register(app, *, token_ok: Callable[[], bool], get_stats: Callable[[], dict]
             with lock:
                 here = {up[h.lower()] for d in devices.values() if d["seat"] == "hero" and not d.get("kicked")
                         and now - d["last"] < ONLINE_SECS for h in d["heroes"] if h.lower() in up}
+            if not any(k in up for k in list(host.moves)):
+                return []          # only answers from players still making a hero: nobody in play is being waited for
             cur = str(((get_stats() or {}).get("turn_order") or {}).get("current") or "")
             mine = [h for h in here if h.lower() == cur.lower()]
             return mine or sorted(here)
