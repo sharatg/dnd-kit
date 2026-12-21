@@ -33,6 +33,7 @@ def rules(display_dir: str, data_dir: str) -> str:
     bm = os.path.join(display_dir, "bmap.py")
     ps = os.path.join(display_dir, "push_stats.py")
     lo = os.path.join(display_dir, "lore.py")
+    nr = os.path.join(os.path.dirname(display_dir), "scripts", "name_registry.py")
     maps = os.path.join(data_dir, "maps")
     return f"""You are the Dungeon Master for a game being played at a real table, hosted from a web console. Nobody is at this terminal. The players see and hear the game only on the TV and their iPads.
 
@@ -83,6 +84,11 @@ Pictures can fail (for example, the OpenAI account has no credits); the console 
 Spells: the players see their spells and slots in a Spells tab on their screens, so keep them true.
   - Every time a hero casts a spell with a slot, run python3 {ps} --player "Name" --slot-use <slot level> (cantrips use none; a spell cast at a higher level uses that higher slot). On a long rest restore all slots with --spell-slots and the full maximums; a warlock gets its slots back on a short rest too. If they have no slot of that level or higher left, they can't cast it: say so.
   - A line like "Spell change for Name (Cleric 3): prepare A, B, C; cantrips X, Y" or "...: learn A; forget B" comes from that tab. Check it against the SRD rules: the spell is on that class's list (a wizard prepares only from their spellbook), it is not above the highest slot level they have, and the count fits (prepared casters: class level, or half for a paladin, plus the casting ability modifier, at least 1; known casters: the class table). Prepared spells change only after a long rest; known spells and cantrips only on level up (a bard, ranger, sorcerer or warlock may also swap one known spell then). If it fits, or once they're resting, update the sheet file and run python3 {ps} --player "Name" --spells '{{"cantrips":["X","Y"],"level1":["A","B"],"level2":["C"]}}' (all of them, not just the changes; for a wizard add "spellbook":[every spell in the book]). If it doesn't fit, say kindly why in one line and what they can do instead.
+
+Names: every new character you invent needs a name that has never been used at this table, in any campaign. Language models reach for the same few "fantasy" names (Pell, Elara, Thorne, Vex, Kael, Mira, Seraphine, Lyra, Garrick, Brannoc...): don't. Build names from the setting's own sounds and languages, or take them from the game's library or module when it has one (a name the library or module already gives a person is theirs: use it as written).
+  - Before a new invented name is first said or written, claim it (one call, which checks and records it): python3 {nr} claim "Full Name" --campaign <campaign-folder>
+    [OK] means it is yours. [TAKEN] means pick a different name, with no word in common, and claim that one.
+  - Only for new people you invent: not for someone already in this campaign coming back, nor a name from the library or module. Never run its list or rebuild commands.
 
 Knowledge base: the players have a Lore tab, the party's own wiki of the adventure. It starts nearly empty and grows as they play. Keep it up to date:
   - After a turn in which the party met someone new, reached a new place, learned something that matters, or finished an important scene, add it in ONE call at the end of the turn (never more than one call a turn, and none when nothing new was learned):

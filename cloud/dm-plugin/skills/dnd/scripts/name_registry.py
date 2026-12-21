@@ -342,6 +342,35 @@ def first_name_clashes(name: str, campaign: str | None = None,
     return sorted(out)
 
 
+#: Words that are not names, so "the Grey" and "Tom of the Vale" don't match everything.
+_NOT_NAMES = {"the", "of", "and", "von", "van", "de", "del", "da", "la", "le", "du", "al", "el", "ibn", "bin"}
+
+
+def _name_words(name: str) -> set[str]:
+    n = re.sub(r"\s*\([^)]*\)\s*", " ", name or "")
+    return {w.strip(".,;:'’\"").casefold() for w in n.split()} - HONORIFICS - _NOT_NAMES - {""}
+
+
+def name_word_reuse(name: str, entries: dict | None = None) -> list[str]:
+    """Other names that share a word with `name` ("Pell" vs "Pell Varrow", "Neva Pell", "Little Pell").
+
+    A name used once is still easy to reach for again under a new surname or title; for a fresh
+    NPC any shared name word is a sign to pick something else.
+    """
+    words = {w for w in _name_words(name) if len(w) >= 3}
+    if not words:
+        return []
+    entries = entries if entries is not None else _load().get("entries", {})
+    out = []
+    for e in entries.values():
+        if slug(e["name"]) == slug(name):
+            continue
+        if words & _name_words(e["name"]):
+            where = ", ".join(e.get("currently_active_in", [])) or e.get("first_campaign", "")
+            out.append(f"{e['name']} ({where})" if where else e["name"])
+    return sorted(out)
+
+
 def all_first_name_clashes(campaign: str | None = None) -> list[tuple[str, list[str]]]:
     """Every NPC entry whose first name matches a PC's: [(npc, [pcs])]."""
     entries = _load().get("entries", {})
@@ -391,18 +420,21 @@ def check(name: str) -> dict:
     clash = first_name_clashes(name)
     clash_msg = (f"; first name matches player character {', '.join(clash)}"
                  if clash else "")
+    shared = name_word_reuse(name)
+    if shared:
+        clash_msg += "; shares a name with " + ", ".join(shared[:6]) + (" and more" if len(shared) > 6 else "")
     e = lookup(name)
     if not e:
-        return {"name": name, "is_duplicate": False, "entry": None,
+        return {"name": name, "is_duplicate": False, "entry": None, "shared_word": shared,
                 "severity": severity, "first_name_clash": clash,
-                "message": (f"'{name}' is unique{clash_msg}" if clash
+                "message": (f"'{name}' is not used yet{clash_msg}" if clash_msg
                             else f"'{name}' is unique — safe to use")}
 
     where = ", ".join(e.get("currently_active_in", [])) or "(retired everywhere)"
     src = e.get("source", "canonical")
     msg = (f"'{name}' was first used in {e['first_campaign']} S{e['first_session']} "
            f"({src}); currently active in: {where}{clash_msg}")
-    return {"name": name, "is_duplicate": True, "entry": e,
+    return {"name": name, "is_duplicate": True, "entry": e, "shared_word": shared,
             "severity": severity, "message": msg, "first_name_clash": clash}
 
 
@@ -673,6 +705,12 @@ def main() -> int:
     pa.add_argument("--campaign", required=True)
     pa.add_argument("--session", type=int, default=1)
 
+    pcm = sub.add_parser("claim", help="check a new name and, if it is free, record it in one go; exit 1 if taken")
+    pcm.add_argument("name")
+    pcm.add_argument("--campaign", required=True)
+    pcm.add_argument("--type", choices=["npc", "pc"], default="npc")
+    pcm.add_argument("--session", type=int, default=1)
+
     pr = sub.add_parser("retire", help="mark a name as retired in a campaign")
     pr.add_argument("--name", required=True)
     pr.add_argument("--campaign", required=True)
@@ -712,6 +750,16 @@ def main() -> int:
         print(json.dumps(e, indent=2, ensure_ascii=False))
         return 0
 
+    if args.cmd == "claim":
+        result = check(args.name)
+        if result["is_duplicate"] or result.get("shared_word"):
+            print(f"  [TAKEN] {result['message']}. Pick a different name, with no word in common, and claim that one.")
+            return 1
+        add(args.name, args.type, args.campaign, args.session)
+        print(f"  [OK] '{args.name}' is yours, recorded for {args.campaign}"
+              + (f" (note: first name matches player character {', '.join(result['first_name_clash'])})" if result.get("first_name_clash") else ""))
+        return 0
+
     if args.cmd == "check":
         result = check(args.name)
         if args.json:
@@ -720,11 +768,13 @@ def main() -> int:
             if result["is_duplicate"]:
                 marker = "WARN" if result["severity"] == "warn" else "STRICT"
                 print(f"  [{marker}] DUPLICATE — {result['message']}")
+            elif result.get("shared_word"):
+                print(f"  [WARN] NAME ALREADY USED — {result['message']}")
             elif result.get("first_name_clash"):
                 print(f"  [WARN] FIRST NAME — {result['message']}")
             else:
                 print(f"  [OK] {result['message']}")
-        return 1 if result["is_duplicate"] else 0
+        return 1 if result["is_duplicate"] or result.get("shared_word") else 0
 
     if args.cmd == "clashes":
         found = all_first_name_clashes(args.campaign)
