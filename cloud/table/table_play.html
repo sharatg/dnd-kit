@@ -119,6 +119,13 @@
   .lcard:not(.open) p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   #lorebody a[data-lore] { color: var(--gold2); text-decoration: underline dotted; cursor: pointer; }
   .lcard .when { font: 13px var(--sans); color: var(--mute); margin-top: 8px; }
+  /* Lore names in the story: underlined, and a small card on hover or tap */
+  ::highlight(lore) { text-decoration: underline dotted; text-decoration-color: var(--gold); text-underline-offset: 3px; }
+  #lorepop { position: fixed; z-index: 60; max-width: 320px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--gold); background: var(--panel); box-shadow: 0 8px 28px rgba(0,0,0,.45); }
+  #lorepop .k { font: 700 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--gold); }
+  #lorepop .n { font: 700 17px var(--sans); color: var(--ink); margin: 2px 0 4px; }
+  #lorepop p { margin: 0; font-family: var(--serif); font-size: 16px; line-height: 1.45; color: var(--ink2); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+  #lorepop button { margin-top: 8px; border: 0; background: transparent; padding: 0; color: var(--gold2); font: 600 14px var(--sans); cursor: pointer; }
   @media (max-width: 760px) { .lorebar { padding: 10px 16px 8px; } #lorebody { padding: 12px 16px 24px; } }
   #mapview iframe { flex: 1 1 auto; min-height: 0; display: block; border: 0; width: 100%; background: #000; }
   #nomap { margin: auto; max-width: 420px; padding: 24px; text-align: center; color: var(--mute); font-size: 17px; }
@@ -236,6 +243,7 @@
       <iframe id="mapinline" title="Battle map" hidden></iframe>
       <div id="nomap"></div>
     </div>
+    <div id="lorepop" role="tooltip" hidden></div>
     <div id="loreview" role="tabpanel" aria-labelledby="v-lore" hidden>
       <div class="lorebar"><input id="lorefind" type="search" placeholder="Search people, places, events…" aria-label="Search the lore" autocomplete="off"><div class="lorekinds" id="lorekinds"></div></div>
       <div id="lorebody"></div>
@@ -1014,15 +1022,19 @@
   function loreTick(rev) {
     if (typeof rev !== 'number' || rev === loreRev) return;
     const first = !loreRev; loreRev = rev;
-    if (view === 'lore') loadLore();
-    else if (!first || rev > +(localStorage.getItem('dnd_lore_rev') || 0)) $('loredot').hidden = !rev;
+    if (view === 'lore') { loadLore(); return; }
+    fetchLore();                                     // the story's lore names stay current too
+    if (!first || rev > +(localStorage.getItem('dnd_lore_rev') || 0)) $('loredot').hidden = !rev;
+  }
+  function fetchLore() {                          // quietly, for the names in the story
+    T.get('/lore').then(j => { if (j && Array.isArray(j.entries)) { lore = j; storyLore(); } }).catch(() => {});
   }
   function loadLore() {
     $('loredot').hidden = true;
     if (loreLoading) return; loreLoading = true;
     T.get('/lore').then(j => {
       loreLoading = false; if (!j || !Array.isArray(j.entries)) return;
-      lore = j; loreRev = j.rev || 0; renderLore();
+      lore = j; loreRev = j.rev || 0; renderLore(); storyLore();
       localStorage.setItem('dnd_lore_rev', String(loreRev));
       setTimeout(() => { if (view === 'lore') { loreSeenAt = Math.max(loreSeenAt, j.updated || 0); localStorage.setItem('dnd_lore_seen', String(loreSeenAt)); } }, 8000);
     }).catch(() => { loreLoading = false; if (!lore) $('lorebody').innerHTML = '<div class="lorenone">The lore book could not be opened. It tries again in a moment.</div>'; });
@@ -1068,6 +1080,74 @@
     });
     box.innerHTML = h || '<div class="lorenone">Nothing in the lore book matches that.</div>';
   }
+  // Lore names in the story. The story's own text is never changed: the names are marked with the browser's
+  // highlight ranges (where it has them), and a hover or tap finds the name under the pointer.
+  const TITLES = /^(captain|sir|lady|lord|sister|brother|father|mother|master|king|queen|prince|princess|old|the)\s+/i;
+  let loreHits = [], loreRe = null, loreNames = {};
+  function loreMatcher() {
+    loreNames = {};
+    (lore && lore.entries || []).forEach(e => {
+      const k = loreKey(e.name); if (!k) return;
+      [e.name, e.name.replace(TITLES, '')].forEach(n => { n = n.trim(); if (n.length > 2) loreNames[n.toLowerCase()] = k; });
+    });
+    const ns = Object.keys(loreNames).sort((a, b) => b.length - a.length);
+    loreRe = ns.length ? new RegExp('(^|[^\\w])(' + ns.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')(?![\\w])', 'gi') : null;
+  }
+  let storyLoreT = 0;
+  function storyLore() { clearTimeout(storyLoreT); storyLoreT = setTimeout(markStory, 250); }
+  function markStory() {
+    loreMatcher(); loreHits = [];
+    const root = $('story');
+    if (loreRe && root) {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n =>
+        n.parentElement && !n.parentElement.closest('.wait, .b-player, .who') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const t = n.nodeValue; loreRe.lastIndex = 0; let m;
+        while ((m = loreRe.exec(t))) {
+          const a = m.index + m[1].length, r = document.createRange(); r.setStart(n, a); r.setEnd(n, a + m[2].length);
+          loreHits.push({ r, key: loreNames[m[2].toLowerCase()] });
+        }
+      }
+    }
+    if (window.CSS && CSS.highlights && window.Highlight) {
+      if (loreHits.length) CSS.highlights.set('lore', new Highlight(...loreHits.map(h => h.r))); else CSS.highlights.delete('lore');
+    }
+  }
+  new MutationObserver(storyLore).observe($('story'), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+  function loreAt(x, y) {                          // the lore name under this point, if any
+    for (const h of loreHits) for (const b of h.r.getClientRects()) if (x >= b.left - 2 && x <= b.right + 2 && y >= b.top - 2 && y <= b.bottom + 2) return h;
+    return null;
+  }
+  let popKey = '', popHide = 0;
+  function showPop(h) {
+    const e = lore && lore.entries.find(x => loreKey(x.name) === h.key), pop = $('lorepop');
+    if (!e) return;
+    clearTimeout(popHide);
+    if (popKey !== h.key) {
+      popKey = h.key;
+      pop.innerHTML = '<div class="k">' + T.esc(e.kind) + '</div><div class="n">' + T.esc(e.name) + '</div><p>' + T.esc(e.text) + '</p><button type="button" id="popopen">Open in Lore →</button>';
+    }
+    pop.hidden = false;
+    const b = h.r.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
+    let left = Math.min(Math.max(8, b.left + b.width / 2 - pw / 2), innerWidth - pw - 8), top = b.top - ph - 8;
+    if (top < 8) top = b.bottom + 8;
+    pop.style.left = left + 'px'; pop.style.top = top + 'px';
+  }
+  function hidePop(later) { clearTimeout(popHide); popHide = setTimeout(() => { $('lorepop').hidden = true; popKey = ''; }, later ? 250 : 0); }
+  $('storybox').addEventListener('mousemove', e => { if (e.pointerType === 'touch') return; const h = loreAt(e.clientX, e.clientY); if (h) showPop(h); else if (!$('lorepop').hidden) hidePop(true); });
+  $('storybox').addEventListener('mouseleave', () => hidePop(true));
+  $('storybox').addEventListener('scroll', () => hidePop(false), { passive: true });
+  $('storybox').addEventListener('click', e => { const h = loreAt(e.clientX, e.clientY); if (h) { showPop(h); e.stopPropagation(); } else hidePop(false); });
+  $('lorepop').addEventListener('mouseenter', () => clearTimeout(popHide));
+  $('lorepop').addEventListener('mouseleave', () => hidePop(true));
+  $('lorepop').addEventListener('click', e => {
+    if (e.target.id !== 'popopen') return;
+    const k = popKey; hidePop(false); loreOpen = k; loreKind = 'all'; $('lorefind').value = ''; setView('lore');
+    setTimeout(() => { const c = $('lorebody').querySelector('[data-card="' + CSS.escape(k) + '"]'); if (c) c.scrollIntoView({ block: 'center' }); }, 600);
+  });
+  document.addEventListener('click', e => { if (!e.target.closest('#lorepop, #storybox')) hidePop(false); });
+  fetchLore();
+
   $('lorefind').oninput = () => renderLore();
   $('lorekinds').onclick = e => { const b = e.target.closest('[data-kind]'); if (b) { loreKind = b.dataset.kind; renderLore(); $('lorebody').scrollTop = 0; } };
   $('lorebody').onclick = e => {
