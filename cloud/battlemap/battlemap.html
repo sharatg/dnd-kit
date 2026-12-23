@@ -1009,6 +1009,10 @@
     return mine.length === 1 ? mine[0] : null;
   }
   function feetOf(txt) { var m = /(\d+)\s*(?:ft|feet|foot)/i.exec(txt || ''); return m ? +m[1] : 0; }
+  var WEAPONS = [            // [name, normal ft, long ft], the SRD's ranged and reach weapons; most specific first
+    [/hand\s*crossbow/i, 30, 120], [/heavy\s*crossbow/i, 100, 400], [/crossbow/i, 80, 320],
+    [/long\s*bow/i, 150, 600], [/short\s*bow/i, 80, 320], [/blowgun/i, 25, 100], [/sling\b/i, 30, 120], [/\bdarts?\b/i, 20, 60], [/\bnet\b/i, 5, 15],
+    [/glaive|halberd|\blance\b|\bpike\b|\bwhip\b/i, 10, 0]];
   function weaponRange(a) {           // "80/320", "reach", or a melee 5 ft
     var all = [a.range, a.notes, a.name, a.type].filter(Boolean).join(' ');
     var m = /(\d+)\s*\/\s*(\d+)/.exec(all);
@@ -1017,6 +1021,8 @@
     var f = feetOf(a.range); if (f) return { range: f, long: 0 };
     // a spell listed among the attacks (Fire Bolt, Eldritch Blast...) with no range written: the spell's own range
     if (srdSpells && srdSpells[lc(a.name).replace(/[^a-z]/g, '')]) return { range: spellInfo(a.name).range || 5, long: 0, spell: true };
+    // a weapon with no range written: its range from the rules (thrown weapons stay melee unless a range is written)
+    for (var i = 0; i < WEAPONS.length; i++) if (WEAPONS[i][0].test(a.name || '')) return { range: WEAPONS[i][1], long: WEAPONS[i][2] };
     return { range: 5, long: 0 };
   }
   function spellInfo(name) {
